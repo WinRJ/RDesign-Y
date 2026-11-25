@@ -55,7 +55,19 @@ interface Props {
   activeTab: MainTab
 }
 
-const inputCls = 'h-7 px-2 font-mono text-xs'
+/**
+ * 字段级输入框。边框用中性浅灰而不是主题蓝：
+ * 卡片框也是淡蓝，两者同色时卡片内一堆矩形与卡片边界糊成一片；
+ * 换成更浅的中性灰，输入框退到「字段」这一层，卡片的边界就出来了。
+ */
+const inputCls = 'h-7 border-slate-200 px-2 font-mono text-xs'
+/**
+ * 卡片头里的「名称」输入：常态无框，hover / 聚焦才显出边框。
+ *
+ * 卡片头已经有色条与白底，再套一个和字段同一个颜色的输入框边框，就成了「框里有框」——
+ * 一串资源列下来全是横条，看不出哪些是结构、哪些是字段。
+ */
+const headInputCls = 'h-6 border-transparent bg-transparent px-1 font-mono text-xs font-semibold text-slate-800 hover:border-border'
 /** 格式不对时立刻变红框：IP/网段这类字段等提交才报错，等于让人把错值抄进下一层 */
 const badCls = 'border-red-400 bg-red-50'
 
@@ -84,18 +96,54 @@ const PLANE_ROLES = ['ASW', 'OSW', 'OASW']
 
 // ———————————————— 通用 ————————————————
 
+/**
+ * 一级分区：一个功能模块（项目信息 / 机房·机柜 / 设备 / 链路 / 网段 / 配置）。
+ *
+ * 分区不画卡片框——它是「章节」不是「条目」。层级靠标题左侧那道 3px 主色竖条与
+ * 分区之间的分隔线表达；卡片框留给真正的同级资源（见 form-card）。
+ *
+ * 可折叠：设备 40 台、链路 30 条时，整区占三四屏，想改机房要一路滚过去。
+ * 收起后只留标题条，分区之间可以互相「躲开」。添加资源时自动展开——
+ * 折叠状态下点「添加」，新卡在折叠区里生成，等于让它凭空消失。
+ */
 function Section({ title, onAdd, children }: { title: string; onAdd?: () => void; children: React.ReactNode }) {
+  const [open, setOpen] = useState(true)
   return (
-    <section className="border-border border-b p-3">
-      <div className="mb-2 flex items-center justify-between">
-        <h3 className="font-mono text-[11px] font-semibold tracking-widest text-slate-500 uppercase">{title}</h3>
+    <section className="form-section">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h3 className="flex min-w-0 items-center">
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            className="group flex min-w-0 items-center gap-1.5 rounded text-left"
+            title={open ? '收起本区' : '展开本区'}
+          >
+            <span className="block h-3 w-[3px] shrink-0 rounded-sm bg-primary/50" aria-hidden />
+            <span className="font-mono text-[11px] font-semibold tracking-widest text-slate-500 uppercase group-hover:text-slate-700">
+              {title}
+            </span>
+            {open
+              ? <ChevronDown className="h-3 w-3 shrink-0 text-slate-400 group-hover:text-slate-600" />
+              : <ChevronRight className="h-3 w-3 shrink-0 text-slate-400 group-hover:text-slate-600" />}
+          </button>
+        </h3>
         {onAdd && (
-          <Button variant="ghost" size="sm" className="h-6 gap-1 px-2 text-xs" onClick={onAdd}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-6 shrink-0 gap-1 px-2 text-xs"
+            onClick={() => {
+              setOpen(true)
+              onAdd()
+            }}
+          >
             <Plus className="h-3 w-3" /> 添加
           </Button>
         )}
       </div>
-      <div className="space-y-2">{children}</div>
+      {/* 同级资源之间 10px：比卡内行距（6px）大一档，卡片才能被看成「一个整体」 */}
+      {open && <div className="space-y-2.5">{children}</div>}
     </section>
   )
 }
@@ -219,7 +267,7 @@ function NetworksList({ project, patch }: { project: Project; patch: (fn: (p: Pr
         const gatewayBad = !!s.gateway && cidrOk && inCidr(s.gateway, s.cidr) === false
         const orphan = !!s.terminatedBy && !deviceNames.includes(s.terminatedBy)
         return (
-          <div key={s.id} className="border-border space-y-1.5 rounded border p-2">
+          <div key={s.id} className="form-card form-card--net space-y-1.5 p-2">
             {/* 地址单独一行：面板只有 300px，网络信息又是三级缩进，把 CIDR 塞在
                 「平面 + VLAN + 删除」同一行只剩 40px——「10.10.0.0/24」显示成「10.10」，
                 而这恰恰是最不能看错的一列 */}
@@ -346,9 +394,12 @@ function FormNode({
   defaultOpen?: boolean
 }) {
   const [open, setOpen] = useState(defaultOpen)
-  const indent = level === 2 ? '' : level === 3 ? 'ml-2' : 'ml-4'
+  // 二级（Region）是一张卡：白底 + 左主色条。三级（AZ）不再套框，只用缩进与左虚线——
+  // 三层各画一个同色实线框，就是「框里有框、框框同色」，第一眼分不出哪个是哪一个
+  const shell = level === 2 ? 'form-card form-card--struct' : 'form-sub'
+  const indent = level === 4 ? 'ml-1.5' : ''
   return (
-    <div className={`${indent} border-border rounded border`}>
+    <div className={`${indent} ${shell}`}>
       <div className="flex items-center gap-1 px-1 py-1">
         <button
           type="button"
@@ -426,7 +477,7 @@ function ProjectForm({ project, setProject }: Omit<Props, 'activeTab'>) {
   }
 
   /** 一个 AZ 节点连同它的机房行。写成闭包函数而不是组件：内联组件每次渲染都是新类型，输入框会失焦 */
-  const renderAz = (az: { id: string; name: string }) => {
+  const renderAz = (az: { id: string; name: string; region: string }) => {
     const dcs = datacentersOfAz(project, az.id)
     const racks = racksOfAz(az.id)
     const loose = racks.filter((r) => !(r.datacenter ?? '').trim()).length
@@ -436,7 +487,7 @@ function ProjectForm({ project, setProject }: Omit<Props, 'activeTab'>) {
         level={3}
         title={
           <Input
-            className={`${inputCls} min-w-0 flex-1`}
+            className={`${headInputCls} min-w-0 flex-1`}
             value={az.name}
             onChange={(e) => patch((p) => ({ ...p, azs: p.azs.map((x) => (x.id === az.id ? { ...x, name: e.target.value } : x)) }))}
             placeholder="AZ 名称"
@@ -574,7 +625,7 @@ function ProjectForm({ project, setProject }: Omit<Props, 'activeTab'>) {
             level={2}
             title={
               <Input
-                className={`${inputCls} min-w-0 flex-1`}
+                className={`${headInputCls} min-w-0 flex-1`}
                 value={r.name}
                 onChange={(e) => patch((p) => ({ ...p, regions: p.regions.map((x) => (x.id === r.id ? { ...x, name: e.target.value } : x)) }))}
                 placeholder="Region 名称"
@@ -672,7 +723,7 @@ function DatacenterNameField({ value, onCommit }: { value: string; onCommit: (v:
   const [draft, setDraft] = useState<string | null>(null)
   return (
     <Input
-      className={`${inputCls} flex-1`}
+      className={`${headInputCls} flex-1`}
       value={draft ?? value}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={(e) => {
@@ -904,7 +955,7 @@ function RackForm({ project, setProject }: Omit<Props, 'activeTab'>) {
         )}
 
         {groups.map((g) => (
-          <div key={`${g.az}-${g.datacenter}`} className="border-border space-y-1.5 rounded border p-2">
+          <div key={`${g.az}-${g.datacenter}`} className="form-card form-card--struct space-y-1.5 p-2">
             <div className="flex items-center gap-1.5">
               {g.datacenter ? (
                 <DatacenterNameField
@@ -939,7 +990,7 @@ function RackForm({ project, setProject }: Omit<Props, 'activeTab'>) {
             )}
 
             {g.racks.map((r) => (
-              <div key={r.id} className="border-border/70 ml-1 space-y-1.5 border-l-2 pl-2">
+              <div key={r.id} className="form-sub space-y-1.5">
                 <div className="flex items-center gap-1.5">
                   <Input
                     className={`${inputCls} w-16`}
@@ -1075,6 +1126,15 @@ function DeviceCard({ device, project, onChange, onSlotChange, onRackChange, onD
   const category = getCategoryByType(device.type)
   const [vendor, setVendor] = useState<string>('')
   const [ledgerOpen, setLedgerOpen] = useState(false)
+  /**
+   * 整卡折叠。设备 40 台时每张卡至少 4 行，展开态就是一条几十屏的长卷，
+   * 想改下面某台的机柜得一路滚过去。收起后只剩卡头一行（名称 + 型号 + 机柜 U 位），
+   * 一屏能扫完几十台，定位到目标再展开。
+   *
+   * 默认展开：新建一台设备要立刻录字段，默认收起会变成「先点开再填」。
+   */
+  const [open, setOpen] = useState(true)
+  const rack = project.racks.find((r) => r.id === device.rack)
   // U 位与高度用草稿：每敲一个键就写回会在多位数上打架——输入「12」时先写进 1，
   // 若 U1 已被占就被拒、输入框弹回原值，再敲 2 变成「102」。改成失焦/回车提交一次。
   const [uDraft, setUDraft] = useState<string | null>(null)
@@ -1162,7 +1222,50 @@ function DeviceCard({ device, project, onChange, onSlotChange, onRackChange, onD
   ].filter((v) => typeof v === 'string' && v.trim() !== '').length
 
   return (
-    <div className="border-border space-y-2 rounded border p-2">
+    <div className={`form-card form-card--device p-2 ${open ? 'space-y-2' : ''}`}>
+      {/* 卡头：折叠 + 名称 + 机柜 U 位 + 删除。名称从卡体挪到这里——
+          收起后仍能看清是哪台、仍能改名与删除；否则收起等于把设备藏了 */}
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          aria-label={open ? '收起设备' : '展开设备'}
+          className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+        >
+          {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+        </button>
+        <Input
+          className={`${headInputCls} min-w-0 flex-1`}
+          value={device.name}
+          placeholder={device.type === 'server' ? '主机名（全小写）' : '设备名称'}
+          onChange={(e) => handleNameChange(e.target.value)}
+          onBlur={() => {
+            // 离开输入框时做一次完整规整（去尾部连字符、压重复连字符），脏值不留在模型里
+            if (device.type !== 'server') return
+            const fixed = normalizeServerHostname(device.name)
+            if (fixed && fixed !== device.name) onChange({ name: fixed })
+          }}
+        />
+        <span
+          className="text-muted-foreground max-w-[5.5rem] shrink-0 truncate font-mono text-[10px]"
+          title={`${device.model || '未选型号'} · ${rack ? `${rack.name} U${device.u}~U${device.u + device.height - 1}` : '未分配机柜'}`}
+        >
+          {rack ? `${rack.name} U${device.u}` : '未分配'}
+        </span>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-6 w-6 shrink-0 p-0 text-slate-400 hover:text-red-600"
+          onClick={onDelete}
+          title="删除设备"
+        >
+          <Trash2 className="h-3 w-3" />
+        </Button>
+      </div>
+
+      {open && (
+        <>
       {/* 第一行：设备类型、厂商、型号 */}
       <div className="flex items-center gap-1.5">
         <Select value={category.id} onValueChange={handleCategoryChange}>
@@ -1188,32 +1291,17 @@ function DeviceCard({ device, project, onChange, onSlotChange, onRackChange, onD
           onChange={applyModel}
           placeholder="型号"
         />
-        <Button variant="ghost" size="sm" className="h-6 w-6 shrink-0 p-0 text-slate-400 hover:text-red-600" onClick={onDelete}>
-          <Trash2 className="h-3 w-3" />
-        </Button>
       </div>
 
-      {/* 第二行：设备名称、角色 */}
+      {/* 角色（设备名称在卡头，这里只剩角色与平面） */}
       <div className="flex items-center gap-1.5">
-        <Input
-          className={`${inputCls} flex-1`}
-          value={device.name}
-          placeholder={device.type === 'server' ? '主机名（全小写）' : '设备名称'}
-          onChange={(e) => handleNameChange(e.target.value)}
-          onBlur={() => {
-            // 离开输入框时做一次完整规整（去尾部连字符、压重复连字符），脏值不留在模型里
-            if (device.type !== 'server') return
-            const fixed = normalizeServerHostname(device.name)
-            if (fixed && fixed !== device.name) onChange({ name: fixed })
-          }}
-        />
         <Select
           value={device.role ?? ''}
           // 角色不再是 ASW 时清掉下挂用途：留着会导出「PSW + compute」这种自相矛盾的数据
           onValueChange={(v) => onChange({ role: v, ...(v === 'ASW' ? {} : { aswKind: undefined }) })}
         >
           <SelectTrigger
-            className={`${inputCls} w-44`}
+            className={`${inputCls} flex-1`}
             title={currentRole ? `${currentRole.id} ${currentRole.label}` : '设备角色'}
           >
             <SelectValue placeholder="角色" />
@@ -1392,6 +1480,8 @@ function DeviceCard({ device, project, onChange, onSlotChange, onRackChange, onD
           })}
         </div>
       )}
+        </>
+      )}
     </div>
   )
 }
@@ -1402,6 +1492,11 @@ function LinksForm({ project, setProject }: Omit<Props, 'activeTab'>) {
   const patch = (fn: (p: Project) => Project) => setProject(fn(project))
   const updateLink = (id: string, kv: Partial<Link>) =>
     patch((p) => ({ ...p, links: p.links.map((l) => (l.id === id ? { ...l, ...kv } : l)) }))
+  /**
+   * 逐条折叠（键是链路 id，缺省即展开）。三十条链路展开就是三屏，
+   * 而行内三行控件的顺序固定，收起后「A:口 ↔ B:口 + 介质」已经够核对连线。
+   */
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
 
   return (
     <div>
@@ -1417,8 +1512,33 @@ function LinksForm({ project, setProject }: Omit<Props, 'activeTab'>) {
           }))
         }
       >
-        {project.links.map((lk) => (
-          <div key={lk.id} className="border-border space-y-1.5 rounded border p-2">
+        {project.links.map((lk) => {
+          const open = !collapsed[lk.id]
+          const nameOf = (id: string) => project.devices.find((d) => d.id === id)?.name ?? '未选设备'
+          return (
+          <div key={lk.id} className={`form-card form-card--link p-2 ${open ? 'space-y-1.5' : ''}`}>
+            {/* 卡头：折叠 + 「A:口 ↔ B:口」+ 介质 + 删除。收起后仍能核对连线关系 */}
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setCollapsed((c) => ({ ...c, [lk.id]: open }))}
+                aria-expanded={open}
+                aria-label={open ? '收起链路' : '展开链路'}
+                className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+              </button>
+              <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-slate-800">
+                {nameOf(lk.a.device)}:{lk.a.port || '—'} ↔ {nameOf(lk.b.device)}:{lk.b.port || '—'}
+              </span>
+              <span className="text-muted-foreground shrink-0 font-mono text-[10px]">{lk.media}</span>
+              <Button variant="ghost" size="sm" className="h-6 w-6 shrink-0 p-0 text-slate-400 hover:text-red-600"
+                onClick={() => patch((p) => ({ ...p, links: p.links.filter((x) => x.id !== lk.id) }))}>
+                <Trash2 className="h-3 w-3" />
+              </Button>
+            </div>
+            {open && (
+              <>
             <div className="flex items-center gap-1.5">
               <Select value={lk.a.device} onValueChange={(v) => updateLink(lk.id, { a: { ...lk.a, device: v } })}>
                 <SelectTrigger className={`${inputCls} flex-1`}><SelectValue placeholder="本端设备" /></SelectTrigger>
@@ -1430,10 +1550,6 @@ function LinksForm({ project, setProject }: Omit<Props, 'activeTab'>) {
               </Select>
               <Input className={`${inputCls} w-24`} value={lk.a.port} placeholder="端口"
                 onChange={(e) => updateLink(lk.id, { a: { ...lk.a, port: e.target.value } })} />
-              <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-slate-400 hover:text-red-600"
-                onClick={() => patch((p) => ({ ...p, links: p.links.filter((x) => x.id !== lk.id) }))}>
-                <Trash2 className="h-3 w-3" />
-              </Button>
             </div>
             <div className="flex items-center gap-1.5">
               <Select value={lk.b.device} onValueChange={(v) => updateLink(lk.id, { b: { ...lk.b, device: v } })}>
@@ -1472,8 +1588,11 @@ function LinksForm({ project, setProject }: Omit<Props, 'activeTab'>) {
               <Input className={`${inputCls} flex-1`} value={lk.desc ?? ''} placeholder="链路说明"
                 onChange={(e) => updateLink(lk.id, { desc: e.target.value || undefined })} />
             </div>
+              </>
+            )}
           </div>
-        ))}
+          )
+        })}
       </Section>
     </div>
   )

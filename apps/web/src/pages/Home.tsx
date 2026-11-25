@@ -384,7 +384,9 @@ export default function Home() {
         <Separator className="w-1 cursor-col-resize bg-blue-100 transition-colors hover:bg-blue-400" />
 
         <Panel>
-          <main className="h-full min-w-0 overflow-auto">
+          {/* 内容区统一浅蓝灰底：白卡片与白代码块才能从背景里浮出来。
+              拓扑画布自带 bg-tech-canvas 网格底，会盖住这一层，互不影响 */}
+          <main className="bg-form-panel h-full min-w-0 overflow-auto">
             {renderView()}
           </main>
         </Panel>
@@ -392,7 +394,9 @@ export default function Home() {
         <Separator className="w-1 cursor-col-resize bg-blue-100 transition-colors hover:bg-blue-400" />
 
         <Panel defaultSize="25" minSize="18" maxSize="40">
-          <aside className="border-border bg-panel h-full overflow-hidden border-l">
+          {/* 右栏底色比白卡片浅一档：卡片靠「白块 vs 浅底」浮起来，
+              不再单靠那条与输入框同色的 1px 边框（见 index.css 的三级容器规则） */}
+          <aside className="bg-form-panel border-border h-full overflow-hidden border-l">
             <EditorPanel project={project} setProject={setProject} activeTab={activeTab} />
           </aside>
         </Panel>

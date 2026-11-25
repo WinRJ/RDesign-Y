@@ -173,7 +173,7 @@ export default function SwitchBatchPanel({ projectName }: { projectName: string 
         </div>
         <Field label="设备名前缀" hint="依次追加 1、2、3…"><Input value={hostnamePrefix} onChange={(e) => setHostnamePrefix(e.target.value)} className="font-mono text-xs" /></Field>
 
-        <div className="border-border space-y-2 rounded-md border p-3">
+        <div className="form-card form-card--config space-y-2 p-3">
           <h4 className="font-mono text-xs font-semibold">IPv4 地址规划（必填）</h4>
           <Field label="管理地址池 CIDR"><Input value={management} onChange={(e) => setManagement(e.target.value)} placeholder="192.168.10.0/24" className="font-mono text-xs" /></Field>
           <Field label="管理网关"><Input value={managementGateway} onChange={(e) => setManagementGateway(e.target.value)} placeholder="必须在管理地址池内" className="font-mono text-xs" /></Field>
@@ -185,7 +185,7 @@ export default function SwitchBatchPanel({ projectName }: { projectName: string 
           <Field label="NTP 服务器（空格或逗号分隔）"><Input value={ntpServers} onChange={(e) => setNtpServers(e.target.value)} className="font-mono text-xs" /></Field>
         </div>
 
-        <div className="border-border space-y-2 rounded-md border p-3">
+        <div className="form-card form-card--config space-y-2 p-3">
           <h4 className="font-mono text-xs font-semibold">M-LAG 与路由</h4>
           <div className="flex flex-wrap gap-4 font-mono text-[11px]">
             <label><input type="checkbox" checked={mlagEnabled} onChange={(e) => setMlagEnabled(e.target.checked)} /> 启用 M-LAG</label>
@@ -206,10 +206,10 @@ export default function SwitchBatchPanel({ projectName }: { projectName: string 
           </div>
         </div>
 
-        <div className="border-border space-y-2 rounded-md border p-3">
+        <div className="form-card form-card--config space-y-2 p-3">
           <div className="flex items-center justify-between"><h4 className="font-mono text-xs font-semibold">VLAN 与业务网关</h4><Button variant="ghost" size="sm" onClick={() => setVlans((items) => [...items, emptyVlan()])}><Plus className="h-3.5 w-3.5" /> 添加</Button></div>
           {vlans.map((vlan, index) => (
-            <div key={index} className="bg-panel space-y-2 rounded p-2">
+            <div key={index} className="form-sub space-y-2 pt-0.5">
               <div className="grid grid-cols-[70px_1fr_28px] gap-2">
                 <Field label="VLAN ID"><Input value={vlan.id} onChange={(e) => updateVlan(index, 'id', e.target.value)} className="font-mono text-xs" /></Field>
                 <Field label="名称"><Input value={vlan.name} onChange={(e) => updateVlan(index, 'name', e.target.value)} className="font-mono text-xs" /></Field>
@@ -226,7 +226,7 @@ export default function SwitchBatchPanel({ projectName }: { projectName: string 
           ))}
         </div>
 
-        <div className="border-border space-y-2 rounded-md border p-3">
+        <div className="form-card form-card--config space-y-2 p-3">
           <h4 className="font-mono text-xs font-semibold">物理端口与默认 shutdown</h4>
           <Field label="整机业务物理端口清单" hint="扣除 peer-link、心跳、聚合成员与三层口后，其余显式 shutdown"><Textarea value={physicalPorts} onChange={(e) => setPhysicalPorts(e.target.value)} className="min-h-20 font-mono text-xs" /></Field>
           <Field label="显式追加未使用端口"><Input value={unusedPorts} onChange={(e) => setUnusedPorts(e.target.value)} className="font-mono text-xs" /></Field>
@@ -249,7 +249,7 @@ export default function SwitchBatchPanel({ projectName }: { projectName: string 
           </div>
         </div>
         {result && (
-          <div className="border-border max-h-40 space-y-1 overflow-auto rounded border p-2 font-mono text-[11px]">
+          <div className="form-card form-card--config max-h-40 space-y-1 overflow-auto p-2 font-mono text-[11px]">
             <p>生成 {result.configs.length} 台；错误 {errors.length} 项；警告 {warnings.length} 项。</p>
             {errors.map((item, index) => <p key={`e${index}`} className="text-red-600">错误：{item.message}</p>)}
             {warnings.map((item, index) => <p key={`w${index}`} className="text-amber-600">警告：{item.message}</p>)}
@@ -260,7 +260,7 @@ export default function SwitchBatchPanel({ projectName }: { projectName: string 
             {result.configs.map((item, index) => <Button key={item.hostname} variant={index === selected ? 'default' : 'outline'} size="sm" onClick={() => setSelected(index)}>{item.hostname}</Button>)}
           </div>
         )}
-        <pre className="border-border bg-panel min-h-0 flex-1 overflow-auto rounded-md border p-3 font-mono text-[11px] leading-relaxed text-slate-700">
+        <pre className="form-card form-card--config min-h-0 flex-1 overflow-auto p-3 font-mono text-[11px] leading-relaxed text-slate-700">
           {current?.config ?? '# 填写左侧规划后点击“校验并生成配置”\n# 有错误时不会生成正式配置；待补充项会在文件末尾集中列出。'}
         </pre>
         {current && <p className="text-muted-foreground font-mono text-[11px]">{current.hostname} · 待补充 {current.missing.length} 项；未使用端口已按要求显式 shutdown。</p>}

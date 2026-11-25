@@ -60,6 +60,59 @@
     box-shadow: 0 1px 3px 0 rgb(22 119 255 / 0.06);
   }
 
+  /* ———————————————— 表单容器的三级视觉语言 ————————————————
+     起因：分区、Region、AZ、网段卡、设备卡、链路卡原先用同一个 1px #D6E4FF 实线框，
+     而且右栏本身也是白底——卡片与容器之间没有色差，唯一的边界就是那条同色线。
+     资源一多（40 台设备、30 条链路）就是几十个同色同粗细的框叠在一起，层级与分组都看不出来。
+
+     规则：一级不画框（靠标题竖条与留白分区），二级画左色条（按资源类型分类），
+     三级只缩进（左虚线，不再套框）。色条仅 2px，是分类记号不是装饰——
+     同屏已经会出现结构 / 设备 / 链路 / 网段四种，不要再加第五种。
+
+     为什么不用背景色分层：右栏只有 300px 宽，深一点的底色会把输入框（白底）衬成「浮在
+     灰块上的白块」，反而多一层视觉噪音。左色条贴在卡缘，不占字段宽度。 */
+  .form-section {
+    border-top: 1px solid rgb(214 228 255 / 0.7);
+    padding: 0.875rem 0.75rem;
+  }
+  .form-section:first-child {
+    border-top: 0;
+  }
+
+  .form-card {
+    background-color: #ffffff;
+    border: 1px solid rgb(203 221 247 / 0.9);
+    /* 左色条：透明占位，由下面的类型修饰类着色。宽度写死 2px 而不是 1px，
+       是因为 1px 在浅色底上分辨不出颜色，等于没画 */
+    border-left: 2px solid transparent;
+    border-radius: 0.375rem;
+    box-shadow: 0 1px 3px rgb(22 119 255 / 0.08);
+  }
+  /* 结构（Region / 机房 / 机柜）：主色，最靠「骨架」的一类 */
+  .form-card--struct { border-left-color: rgb(22 119 255 / 0.7); }
+  /* 设备：靛 */
+  .form-card--device { border-left-color: rgb(79 70 229 / 0.6); }
+  /* 链路：紫 */
+  .form-card--link { border-left-color: rgb(124 58 237 / 0.6); }
+  /* 网段：青 */
+  .form-card--net { border-left-color: rgb(8 145 178 / 0.6); }
+  /* 配置与产物（生成的脚本、结果清单）：石板灰，与业务数据区分开 */
+  .form-card--config { border-left-color: rgb(100 116 139 / 0.55); }
+
+  /* 三级：卡内子区块。不画整框，只缩进 + 左虚线——再套一个实线框就回到
+     「框里有框、框框同色」的老问题 */
+  .form-sub {
+    margin-left: 0.375rem;
+    padding-left: 0.5rem;
+    border-left: 1px dashed rgb(214 228 255 / 0.9);
+  }
+
+  /* 右栏底色：比白卡片浅一档的蓝灰。卡片靠「白块 vs 浅底」浮起来，
+     不再单靠那条同色边框。 */
+  .bg-form-panel {
+    background-color: #f2f7fe;
+  }
+
   /* 深蓝渐变顶栏 */
   .bg-tech-header {
     background: linear-gradient(90deg, #1677FF 0%, #0958D9 100%);

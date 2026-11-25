@@ -37,7 +37,7 @@ function RackSvg({ project, rack, conflictIds }: { project: Project; rack: Rack;
   const uToY = (u: number) => PAD_T + (rack.units - u) * U_H
 
   return (
-    <div className="border-border bg-panel rounded-md border p-3">
+    <div className="form-card form-card--struct p-3">
       <div className="mb-2 flex items-center justify-between">
         <div>
           <span className="font-mono text-sm font-semibold text-slate-900">{rack.name}</span>
