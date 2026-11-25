@@ -991,12 +991,23 @@ function RackForm({ project, setProject }: Omit<Props, 'activeTab'>) {
 
             {g.racks.map((r) => (
               <div key={r.id} className="form-sub space-y-1.5">
-                <div className="flex items-center gap-1.5">
+                {/* 机柜这一行只占一行：房间号以前单独占一行（还带着 flex-1 撑满），
+                    一屏五六台机柜就多出五六行空白。房间号紧挨机柜名放，
+                    两列宽都够用，扫一眼就能核「这台柜在哪个房间」。
+                    机房本身不在这里填——它在上面那一层，一处定义、全部机柜共用。 */}
+                <div className="flex flex-wrap items-center gap-1.5">
                   <Input
                     className={`${inputCls} w-16`}
                     value={r.name}
                     onChange={(e) => patch((p) => ({ ...p, racks: p.racks.map((x) => (x.id === r.id ? { ...x, name: e.target.value } : x)) }))}
                     placeholder="机柜名"
+                  />
+                  <Input
+                    className={`${inputCls} w-20`}
+                    value={r.room ?? ''}
+                    title="房间号（可选）：同一机房可以有多个房间，这一列会进 LLD 的房间号列"
+                    onChange={(e) => patch((p) => ({ ...p, racks: p.racks.map((x) => (x.id === r.id ? { ...x, room: e.target.value || undefined } : x)) }))}
+                    placeholder="房间号"
                   />
                   <Select value={r.az} onValueChange={(v) => changeRackAz(r, v)}>
                     <SelectTrigger className={`${inputCls} w-20`}><SelectValue placeholder="AZ" /></SelectTrigger>
@@ -1024,6 +1035,17 @@ function RackForm({ project, setProject }: Omit<Props, 'activeTab'>) {
                     placeholder="U 数"
                   />
                   <span className="text-muted-foreground font-mono text-[10px]">U</span>
+                  {/* 机柜没归到某个机房（「未分配机房」组）时才要选机房，正常情况不占位 */}
+                  {!g.datacenter && (
+                    <Select value={r.datacenter ?? ''} onValueChange={(v) => assignDatacenter(r, v)}>
+                      <SelectTrigger className={`${inputCls} w-24`}><SelectValue placeholder="指定机房" /></SelectTrigger>
+                      <SelectContent>
+                        {datacentersOfAz(project, r.az).map((n) => (
+                          <SelectItem key={n} value={n} className="font-mono text-xs">{n}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
                   <Button variant="ghost" size="sm" className="ml-auto h-6 w-6 p-0 text-slate-400 hover:text-red-600"
                     onClick={() => {
                       // 设备的 rack 指向被删的 id 就会从所有机柜里消失（上架图按 id 取设备）。
@@ -1043,26 +1065,6 @@ function RackForm({ project, setProject }: Omit<Props, 'activeTab'>) {
                     }}>
                     <Trash2 className="h-3 w-3" />
                   </Button>
-                </div>
-                {/* 房间号仍挂机柜：同一机房可以有多个房间，而 LLD 有「房间号」这一列。
-                    机房本身不在这里填——它在上面那一层，一处定义、全部机柜共用。 */}
-                <div className="flex items-center gap-1.5">
-                  {!g.datacenter && (
-                    <Select value={r.datacenter ?? ''} onValueChange={(v) => assignDatacenter(r, v)}>
-                      <SelectTrigger className={`${inputCls} w-32`}><SelectValue placeholder="指定机房" /></SelectTrigger>
-                      <SelectContent>
-                        {datacentersOfAz(project, r.az).map((n) => (
-                          <SelectItem key={n} value={n} className="font-mono text-xs">{n}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  )}
-                  <Input
-                    className={`${inputCls} flex-1`}
-                    value={r.room ?? ''}
-                    onChange={(e) => patch((p) => ({ ...p, racks: p.racks.map((x) => (x.id === r.id ? { ...x, room: e.target.value || undefined } : x)) }))}
-                    placeholder="房间号（可选，进 LLD 房间号列）"
-                  />
                 </div>
               </div>
             ))}

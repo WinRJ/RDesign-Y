@@ -54,6 +54,28 @@ export function hasUppercase(name: string): boolean {
 }
 
 /**
+ * 主机名里是否写着「这个机柜 + 这个 U 位」。
+ *
+ * 用途只有一个：上架图里把设备拖到别的柜/U 位之后，名字不会跟着改。
+ * `<角色><序号>-<机柜>-<U位>-<机房>-<站点>` 里带着位置，改位置不改名就是交付物里的
+ * 自相矛盾（LLD 主机名列写 a01-01u，设备实际装在 a02-U20）。这里只做「能不能对上」的
+ * 判定并让界面点名，**不自动改名字**：机柜/机房/站点段怎么缩写是项目口径，猜错就改坏了。
+ *
+ * 只认分段精确匹配：`a01` 不等于 `a011`，`01u` 与 `1u` 视为同一个 U 位（LLD 有补零写法）。
+ */
+export function hostnameEncodesSlot(name: string, rackName: string, u: number): boolean {
+  const raw = (name ?? '').trim().toLowerCase()
+  const rack = (rackName ?? '').trim().toLowerCase()
+  if (!raw || !rack || !Number.isInteger(u)) return false
+  const parts = raw.split('-')
+  if (!parts.includes(rack)) return false
+  return parts.some((p) => {
+    const m = /^0*(\d+)u$/.exec(p)
+    return m !== null && Number(m[1]) === u
+  })
+}
+
+/**
  * 服务器主机名问题清单；空数组表示合规。
  * 文案面向用户：直接给出「改成什么」，不只说「不合法」。
  */

@@ -131,6 +131,45 @@ export function placeDevice(
   return { ok: false, reason: 'no-room', rackName: rack.name }
 }
 
+export type DropResult =
+  | { ok: true; u: number }
+  | {
+      ok: false
+      reason: 'no-rack' | 'no-room' | 'occupied'
+      /** 夹过之后的起始 U（occupied 时有值，便于界面说「是 U12 那一格被占」） */
+      u?: number
+      occupant?: string
+    }
+
+/**
+ * 拖动落点 → 合法起始 U。
+ *
+ * 与 placeDevice 的区别：那个是「给新设备找个地方」，会主动挪到最低可用 U；
+ * 这个是「用户指哪儿就放哪儿」——落点被占就拒绝并说出是谁占的，
+ * 不能自作主张换一格。拖动是精确操作，静默偏移会让人以为自己拖错了。
+ *
+ * `topU` 是落点那一格对应的**设备顶部** U（抓取时带了块内偏移，见 RackView），
+ * 超出柜顶/柜底就夹回柜内：手抖一格比「拖了没反应」好解释。
+ */
+export function resolveDrop(
+  project: Project,
+  rackId: string,
+  topU: number,
+  height: number,
+  exceptDeviceId?: string,
+): DropResult {
+  const rack = project.racks.find((r) => r.id === rackId)
+  if (!rack) return { ok: false, reason: 'no-rack' }
+  const h = Number.isInteger(height) && height >= 1 ? height : 1
+  if (h > rack.units) return { ok: false, reason: 'no-room' }
+
+  const top = Math.min(rack.units, Math.max(h, Math.round(topU)))
+  const u = top - h + 1
+  const occupant = findOccupant(project, rackId, u, h, exceptDeviceId)
+  if (occupant) return { ok: false, reason: 'occupied', u, occupant: occupant.name }
+  return { ok: true, u }
+}
+
 /**
  * 没有着落的设备：rack 为空，或指向已不存在的机柜。
  *

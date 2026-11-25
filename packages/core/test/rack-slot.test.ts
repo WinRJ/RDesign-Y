@@ -8,7 +8,7 @@
 import { section, summary, test } from './harness'
 import assert from 'node:assert'
 import type { Device, Project } from '../src/model'
-import { deviceSpan, findOccupant, placeDevice, rackConflicts, spanOverlap, unplacedDevices } from '../src/rack-slot'
+import { deviceSpan, findOccupant, placeDevice, rackConflicts, resolveDrop, spanOverlap, unplacedDevices } from '../src/rack-slot'
 
 function dev(id: string, rack: string, u: number, height = 1, name = id): Device {
   return { id, name, type: 'server', model: 'M', rack, u, height }
@@ -136,6 +136,41 @@ test('整柜放不下：报 no-room 并给出机柜名', () => {
 
 test('机柜不存在：报 no-rack，不凭空返回一个 U', () => {
   const r = placeDevice(proj([]), 'nope', 1)
+  assert.ok(!r.ok)
+  assert.strictEqual(r.reason, 'no-rack')
+})
+
+section('拖动落点（resolveDrop）')
+
+test('空位：落点原样生效，u = 顶部 U - 高度 + 1', () => {
+  assert.deepStrictEqual(resolveDrop(proj([]), 'k1', 11, 2), { ok: true, u: 10 })
+})
+
+test('被占就拒绝，并说出是谁占的（不静默挪到别处）', () => {
+  const r = resolveDrop(proj([dev('a', 'k1', 10, 2)]), 'k1', 11, 1)
+  assert.ok(!r.ok)
+  assert.strictEqual(r.reason, 'occupied')
+  assert.strictEqual(r.occupant, 'a')
+  assert.strictEqual(r.u, 11)
+})
+
+test('拖自己：排除自身后同 U 仍然可落（否则拖回原位就被拦）', () => {
+  assert.deepStrictEqual(resolveDrop(proj([dev('a', 'k1', 10, 2)]), 'k1', 11, 2, 'a'), { ok: true, u: 10 })
+})
+
+test('落点超出柜顶/柜底：夹回柜内，不是拒绝', () => {
+  assert.deepStrictEqual(resolveDrop(proj([]), 'k1', 99, 2), { ok: true, u: 41 })
+  assert.deepStrictEqual(resolveDrop(proj([]), 'k1', -3, 2), { ok: true, u: 1 })
+})
+
+test('设备比机柜还高：报 no-room，不产出负 U', () => {
+  const r = resolveDrop(proj([]), 'k1', 42, 43)
+  assert.ok(!r.ok)
+  assert.strictEqual(r.reason, 'no-room')
+})
+
+test('拖到不存在的机柜：报 no-rack', () => {
+  const r = resolveDrop(proj([]), 'gone', 10, 1)
   assert.ok(!r.ok)
   assert.strictEqual(r.reason, 'no-rack')
 })

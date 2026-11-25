@@ -196,7 +196,19 @@ export default function Home() {
           />
         )
       case 'rack':
-        return <RackView project={project} />
+        return (
+          <RackView
+            project={project}
+            // 上架图里拖动落位：换柜与改 U 位是一个动作，必须一次写回，
+            // 分两次写会出现「柜改了、U 还是旧的」的中间态被持久化到 localStorage
+            onMoveDevice={(deviceId, rackId, u) =>
+              setProject({
+                ...project,
+                devices: project.devices.map((d) => (d.id === deviceId ? { ...d, rack: rackId, u } : d)),
+              })
+            }
+          />
+        )
       case 'links':
         return <LinkTable project={project} />
       case 'config':

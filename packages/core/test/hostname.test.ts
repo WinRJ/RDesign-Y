@@ -6,6 +6,7 @@ import assert from 'node:assert'
 import {
   SERVER_HOSTNAME_RULE,
   hasUppercase,
+  hostnameEncodesSlot,
   isValidServerHostname,
   normalizeServerHostname,
   serverHostnameIssues,
@@ -124,6 +125,31 @@ test('规划层角色（如 StorSASW）不触发名字一致性告警', () => {
     !issues.some((i) => i.message.includes('与设定角色')),
     issues.map((i) => i.message).join(' / '),
   )
+})
+
+section('名字里写着的位置')
+
+test('机柜与 U 位都对得上才算写着', () => {
+  assert.strictEqual(hostnameEncodesSlot('master1-a01-01u-101-xx', 'a01', 1), true)
+  assert.strictEqual(hostnameEncodesSlot('master1-a01-01u-101-xx', 'a01', 12), false)
+  assert.strictEqual(hostnameEncodesSlot('master1-a01-01u-101-xx', 'a02', 1), false)
+})
+
+test('补零写法与不补零视为同一个 U 位', () => {
+  assert.strictEqual(hostnameEncodesSlot('srv1-a01-1u-101-xx', 'a01', 1), true)
+  assert.strictEqual(hostnameEncodesSlot('srv1-a01-01u-101-xx', 'a01', 1), true)
+})
+
+test('不误判：机柜名不做子串匹配，没有 U 位段也不算', () => {
+  // a011 里含 a01 的子串，但那不是同一个机柜
+  assert.strictEqual(hostnameEncodesSlot('srv1-a011-01u-101-xx', 'a01', 1), false)
+  assert.strictEqual(hostnameEncodesSlot('SW-CORE-01', 'R01', 1), false)
+})
+
+test('大写机柜名与空值都不误报', () => {
+  assert.strictEqual(hostnameEncodesSlot('SRV1-A01-01U-101-XX', 'A01', 1), true)
+  assert.strictEqual(hostnameEncodesSlot('', 'a01', 1), false)
+  assert.strictEqual(hostnameEncodesSlot('srv1-a01-01u-101-xx', '', 1), false)
 })
 
 summary()
