@@ -13,7 +13,7 @@
 //
 // 本模块全是纯函数：输入 Project，返回新的 Project（或分组视图），不碰 DOM 与存储。
 
-import type { Project, Rack } from './model'
+import type { Datacenter, Project, Rack } from './model'
 
 export interface DatacenterGroup {
   /** 所属 AZ id；'' 表示机柜引用了不存在的 AZ（校验会报 error，界面仍要显示出来） */
@@ -225,5 +225,52 @@ export function removeDatacenter(project: Project, az: string, name: string): { 
       racks,
     },
     cleared,
+  }
+}
+
+/**
+ * 机柜所属机房在目录里的条目。
+ *
+ * 按「AZ + 名字」取而不是只按名字：同一栋楼在不同 AZ 下各登记一次是合法的
+ * （LLD-A 一个园区切多个 AZ），只按名字会取到另一个 AZ 的房间号。
+ */
+export function datacenterOf(project: Project, rack: Rack | undefined): Datacenter | undefined {
+  if (!rack) return undefined
+  const name = (rack.datacenter ?? '').trim()
+  if (!name) return undefined
+  return (project.datacenters ?? []).find((d) => d.az === rack.az && d.name === name)
+}
+
+/**
+ * 机柜的房间号——**全项目唯一取值入口**（LLD 两张设备表、上架图、表单都走这里）。
+ *
+ * 机房级优先：一个机房一个房间号，这是正常口径。柜级 `Rack.room` 只在
+ * 「机柜没有归属机房」时兜底——老 YAML 里逐柜填过的房间号不能凭空消失，
+ * 但也不能反过来盖掉机房里填的值，否则同一房间会出现两个说法。
+ */
+export function roomOf(project: Project, rack: Rack | undefined): string | undefined {
+  if (!rack) return undefined
+  const dcRoom = (datacenterOf(project, rack)?.room ?? '').trim()
+  if (dcRoom) return dcRoom
+  return (rack.room ?? '').trim() || undefined
+}
+
+/**
+ * 写机房房间号（空字符串即清掉）。目录里没有这个机房时顺手登记，
+ * 否则「填了房间号但机房不在目录里」会变成一条谁也读不到的数据。
+ */
+export function setDatacenterRoom(project: Project, az: string, name: string, room: string): Project {
+  const t = name.trim()
+  if (!t || !az) return project
+  const value = room.trim()
+  const base = ensureDatacenter(project, az, t)
+  return {
+    ...base,
+    datacenters: (base.datacenters ?? []).map((d) => {
+      if (d.az !== az || d.name !== t) return d
+      if (value) return { ...d, room: value }
+      const { room: _dropped, ...rest } = d
+      return rest
+    }),
   }
 }

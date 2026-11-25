@@ -84,6 +84,12 @@ export interface Device {
   hardware?: DeviceHardware // 服务器硬件规格；交换机一般只填型号，留空
   bmc?: DeviceBmc // 带外管理，服务器与可管理交换机均可填
   vlans?: number[] // 交换机：需要创建的 VLAN 列表
+  /**
+   * 上联归属：这台设备属于哪几台交换机（多对多，一台服务器可以同时进多台 ASW、
+   * 也可以同时挂带外交换机）。派生出的链路见 `uplink.ts` 的 `effectiveLinks()`。
+   * 只对终端设备（服务器/存储/防火墙等）有意义；交换机之间的互联仍走 `links`。
+   */
+  uplinks?: Uplink[]
   pos?: { x: number; y: number } // 拓扑图拖拽坐标（拖过才出现）
 }
 
@@ -111,6 +117,16 @@ export interface AZ {
 export interface Datacenter {
   name: string
   az: string // 所属 AZ id
+  /**
+   * 房间号 / 模块，如「A-201」。
+   *
+   * 为什么在机房这一级而不是逐柜（2026-11-25 RJ 定）：一个机房就是一个房间，
+   * 一个机房下十几台机柜本该是同一个房间号。逐柜填的后果是同一串 `A-201` 在
+   * 十几行里重复，改房间要改十几处、漏一处就凭空多出一个房间。
+   * 取值唯一入口是 `site.ts` 的 `roomOf()`：机房级优先，机柜未归属机房时才回落到
+   * 柜级遗留字段 `Rack.room`（老 YAML 里的逐柜房间号不丢）。
+   */
+  room?: string
 }
 
 export interface Rack {
@@ -124,7 +140,35 @@ export interface Rack {
    * LLD 的「服务器信息表 / 网络设备信息表」里的机房列由 device.rack → rack 推导。
    */
   datacenter?: string // 机房名，如「中卫 A 楼」
-  room?: string // 房间号 / 模块，如「A-201」
+  /**
+   * 房间号（遗留逐柜字段）。**新数据不再写它**，房间号在 `Datacenter.room`。
+   * 只服务「没有归属机房的老机柜」：读取一律走 `site.ts` 的 `roomOf()`，
+   * 机房级有值就以机房为准，避免同一房间出现两个说法。
+   */
+  room?: string
+}
+
+/**
+ * 设备上联归属：这台设备接到哪台交换机。
+ *
+ * 为什么要单独一层，而不是直接建链路：规划阶段先定「哪台服务器进哪个接入组」，
+ * 端口是这一步的产物而不是输入。服务器侧端口的写法是固定的行业口径——
+ * 带外接 `IPMI`、业务/存储接 `T1/T2/T3/T4`，逐条手敲既慢又容易写成 `T0`、`GE1`。
+ * 所以归属由 `uplink.ts` 派生链路（`effectiveLinks`），接线表照常读链路，口径仍是一份。
+ *
+ * 与 `Link` 的分工：`uplinks` 表达「属于哪台交换机」，`links` 表达「两端哪个口、
+ * 什么介质、多长」。同一条上联只写在 `uplinks` 里，派生出的线不会与手工链路重复。
+ */
+export interface Uplink {
+  /** 交换机 device id */
+  switch: string
+  /**
+   * 设备侧端口。缺省按交换机类型推导：带外 → `IPMI`，接入（ASW/ISW）→ `T1`、`T2`…
+   * 显式值优先，用于 `T10` 之后或厂商另有写法的情况。
+   */
+  port?: string
+  /** 交换机侧端口。不推导——端口排布是人工按面板/规划定的，猜一个就会与真实配置错位 */
+  switchPort?: string
 }
 
 /**
@@ -234,9 +278,14 @@ export function sampleProject(): Project {
       { id: 'az-1', name: 'AZ1', region: 'region-1' },
       { id: 'az-2', name: 'AZ2', region: 'region-1' },
     ],
+    // 机房目录：房间号在机房这一级（一个机房一个房间），机柜不再各存一份
+    datacenters: [
+      { name: '中卫 A 楼', az: 'az-1', room: 'A-201' },
+      { name: '中卫 A 楼', az: 'az-2', room: 'A-202' },
+    ],
     racks: [
-      { id: 'R01', name: 'R01', units: 42, az: 'az-1', datacenter: '中卫 A 楼', room: 'A-201' },
-      { id: 'R02', name: 'R02', units: 42, az: 'az-2', datacenter: '中卫 A 楼', room: 'A-202' },
+      { id: 'R01', name: 'R01', units: 42, az: 'az-1', datacenter: '中卫 A 楼' },
+      { id: 'R02', name: 'R02', units: 42, az: 'az-2', datacenter: '中卫 A 楼' },
     ],
     devices: [
       { id: 'sw-core-01', name: 'SW-CORE-01', type: 'switch', role: 'PSW', model: 'CE6881-48S6CQ', rack: 'R01', u: 40, height: 1, vendor: 'huawei', mgmtIp: '10.255.0.11', sn: '2102312XYZ0001', vlans: [10, 20, 100] },

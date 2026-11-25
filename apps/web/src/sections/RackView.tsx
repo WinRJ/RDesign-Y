@@ -20,6 +20,7 @@ import {
   rackConflicts,
   renderRackXlsx,
   resolveDrop,
+  roomOf,
   unplacedDevices,
 } from '@rdesign/core'
 import { downloadSvg, downloadXlsx } from '@/lib/export'
@@ -144,8 +145,8 @@ const RackSvg = memo(function RackSvg({
         <div>
           <span className="font-mono text-sm font-semibold text-slate-900">{rack.name}</span>
           <span className="text-muted-foreground ml-2 font-mono text-xs">{rack.units}U</span>
-          {/* 机房名在上面的分组标题里，这里只补房间号——同一机房可以有多个房间 */}
-          {rack.room && <span className="text-muted-foreground ml-2 font-mono text-[11px]">{rack.room}</span>}
+          {/* 房间号不在这里：它属于机房（一个机房一个房间号），十几台柜逐行印同一个
+              `A-201` 既重复又让人以为每台柜各有一个房间号。房间号移到上面的机房分组标题 */}
         </div>
         <Button
           variant="ghost"
@@ -276,6 +277,17 @@ export default function RackView({
   const conflicts = useMemo(() => rackConflicts(project), [project])
   const unplaced = useMemo(() => unplacedDevices(project), [project])
   const conflictIds = useMemo(() => new Set(conflicts.flatMap((c) => [c.a, c.b])), [conflicts])
+
+  /**
+   * 机房分组的房间号：机房级优先（目录里那个值），兜底取该组第一台柜的遗留柜级值。
+   * 空机房没有柜，就只能从目录里取——否则刚建的机房连房间号都不显示，像没存上。
+   */
+  const groupRoom = (az: string, datacenter: string, first?: Rack): string => {
+    if (!datacenter.trim()) return ''
+    const fromRack = roomOf(project, first) ?? ''
+    if (fromRack) return fromRack
+    return (project.datacenters ?? []).find((d) => d.az === az && d.name.trim() === datacenter.trim())?.room ?? ''
+  }
 
   const [drag, setDrag] = useState<DragState | null>(null)
   const [hint, setHint] = useState<{ tone: 'ok' | 'warn'; text: string } | null>(null)
@@ -528,6 +540,12 @@ export default function RackView({
                 <span className="font-mono text-sm font-semibold text-slate-900">
                   {g.datacenter || '未分配机房'}
                 </span>
+                {/* 房间号挂在机房这一层：一处显示，机柜卡上不再逐台重复 */}
+                {groupRoom(g.az, g.datacenter, g.racks[0]) && (
+                  <span className="text-muted-foreground font-mono text-[11px]">
+                    {groupRoom(g.az, g.datacenter, g.racks[0])}
+                  </span>
+                )}
                 <span className="text-muted-foreground font-mono text-[11px]">{g.azName}</span>
                 <span className="text-muted-foreground font-mono text-[11px]">{g.racks.length} 柜</span>
               </div>

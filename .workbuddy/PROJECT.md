@@ -13,7 +13,7 @@
 |---|---|---|
 | 1 | `README.md` | 仓库结构、命令速查、改代码入口 |
 | 2 | `RDesign-交接文档.md` | 权威设计基准：数据模型、校验规则、UI 规范、路线图 |
-| 3 | `.workbuddy/memory/MEMORY.md` | 长期约定与决策（跨会话） |
+| 3 | `.workbuddy/memory/MEMORY.md` | 长期约定与决策（跨会话）；分域细则在 `memory/topics/`，动对应代码前读 |
 | 4 | `.workbuddy/memory/YYYY-MM-DD.md` | 近期开发日志 |
 
 ## 四条红线（违反即破坏架构）

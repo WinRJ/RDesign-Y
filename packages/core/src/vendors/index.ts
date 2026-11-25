@@ -1,4 +1,5 @@
 import type { Device, Project } from '../model'
+import { effectiveLinks } from '../uplink'
 import { generateHuaweiConfig, type GenContext } from './huawei'
 
 // Vendor Profile 注册表（链路/端口级配置模板）
@@ -34,7 +35,8 @@ export function registeredVendors(): string[] {
  */
 export function buildContext(project: Project, device: Device): GenContext {
   const byId = new Map(project.devices.map((d) => [d.id, d]))
-  const links = project.links
+  // 走有效链路：上联归属派生的线也要进配置，否则「归属了但没手工建线」的端口不会生成
+  const links = effectiveLinks(project)
     .filter((l) => l.a.device === device.id || l.b.device === device.id)
     .map((link) => ({ link, self: (link.a.device === device.id ? 'a' : 'b') as 'a' | 'b' }))
   return {

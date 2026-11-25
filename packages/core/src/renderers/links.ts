@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs'
 import type { Project } from '../model'
+import { effectiveLinks } from '../uplink'
 import { buildCableBom, buildWiringTables, writeLldTable } from './lld'
 import type { LldTable } from './lld'
 
@@ -14,8 +15,10 @@ import type { LldTable } from './lld'
 /** 链路端点设备不存在时，两张接线表都会跳过它——必须在导出里点名，不能静默丢行 */
 function danglingNote(project: Project, tables: LldTable[]): string | undefined {
   const listed = tables.reduce((n, t) => n + t.rows.length, 0)
-  if (listed >= project.links.length) return undefined
-  return `另有 ${project.links.length - listed} 条链路端点设备不存在，未写入本表`
+  // 总数也要算上联派生的线：只拿手工链路的条数比，会算出「另有 0 条」或负数
+  const total = effectiveLinks(project).length
+  if (listed >= total) return undefined
+  return `另有 ${total - listed} 条链路端点设备不存在，未写入本表`
 }
 
 // 渲染器：连线表 → CSV（带 BOM，Excel 可直接打开）

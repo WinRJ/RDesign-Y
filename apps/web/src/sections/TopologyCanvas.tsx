@@ -16,7 +16,7 @@
 import { useMemo, useRef, useState, useCallback } from 'react'
 import type { Device, Link, Project } from '@rdesign/core'
 import {
-  computeEdgeOffsets, describePanel, layoutTopology, resolvePanel, MEDIA_HINTS,
+  computeEdgeOffsets, describePanel, effectiveLinks, layoutTopology, resolvePanel, MEDIA_HINTS,
   NODE_W, NODE_H, TYPE_COLORS, type TopoNode,
 } from '@rdesign/core'
 import { downloadSvg } from '@/lib/export'
@@ -69,10 +69,14 @@ export default function TopologyCanvas({
   // 导出来却叠在一起（导出走的是 renderTopologySvg）
   const edgeOffsets = useMemo(() => computeEdgeOffsets(topo.edges), [topo.edges])
 
+  // 拓扑图也画上联归属派生的线（layout.ts 同源），所以选中要从有效链路里找：
+  // 只查 project.links 会让派生的线点了没反应
+  const allLinks = useMemo(() => effectiveLinks(project), [project])
   const activeLink = useMemo(
-    () => project.links.find((l) => l.id === selectedLink) ?? null,
-    [project.links, selectedLink],
+    () => allLinks.find((l) => l.id === selectedLink) ?? null,
+    [allLinks, selectedLink],
   )
+  const activeDerived = activeLink?.id.startsWith('lk-up-') ?? false
   const deviceOf = useCallback(
     (id: string) => project.devices.find((d) => d.id === id),
     [project.devices],
@@ -295,6 +299,7 @@ export default function TopologyCanvas({
           link={activeLink}
           deviceA={deviceOf(activeLink.a.device)}
           deviceB={deviceOf(activeLink.b.device)}
+          derived={activeDerived}
           onChange={(patch) => onUpdateLink(activeLink.id, patch)}
           onDelete={() => { onDeleteLink(activeLink.id); setSelectedLink(null) }}
           onClose={() => setSelectedLink(null)}
@@ -313,11 +318,13 @@ export default function TopologyCanvas({
  * 硬拦会让人去改面板表而不是改数据。
  */
 function LinkPortEditor({
-  link, deviceA, deviceB, onChange, onDelete, onClose,
+  link, deviceA, deviceB, derived = false, onChange, onDelete, onClose,
 }: {
   link: Link
   deviceA?: Device
   deviceB?: Device
+  /** 由「上联归属」派生的链路：端口在设备卡里改，这里只读 */
+  derived?: boolean
   onChange: (patch: Partial<Link>) => void
   onDelete: () => void
   onClose: () => void
@@ -346,6 +353,7 @@ function LinkPortEditor({
             value={peer.port}
             placeholder="端口"
             list={listId}
+            disabled={derived}
             onChange={(e) => onChange({ [side]: { ...peer, port: e.target.value } } as Partial<Link>)}
           />
         </div>
@@ -363,7 +371,9 @@ function LinkPortEditor({
   return (
     <div className="border-border absolute right-3 bottom-3 z-10 w-[22rem] rounded-md border bg-white/95 p-3 shadow-lg">
       <div className="flex items-center justify-between">
-        <span className="font-mono text-xs font-semibold text-slate-700">链路端口</span>
+        <span className="font-mono text-xs font-semibold text-slate-700">
+          链路端口{derived ? ' · 由归属派生' : ''}
+        </span>
         <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-600" title="关闭">
           <X className="h-3.5 w-3.5" />
         </button>

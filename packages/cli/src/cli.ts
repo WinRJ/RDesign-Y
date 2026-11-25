@@ -68,6 +68,7 @@ import {
   summarizeEnvChecks,
   ENV_VERDICT_LABEL,
   inspectWorkbook,
+  effectiveLinks,
   renderInspection,
   totalFindings,
   ASW_KINDS,
@@ -284,7 +285,7 @@ async function main() {
   switch (cmd) {
     case 'validate':
       // 只校验不产出：CI 与提交前用，有任何 error 时上面已经 exit 1
-      console.log(`校验通过：${project.name}（${project.devices.length} 台设备，${project.links.length} 条链路）`)
+      console.log(`校验通过：${project.name}（${project.devices.length} 台设备，${effectiveLinks(project).length} 条链路）`)
       break
     case 'topo': {
       // 静态 SVG：布局与连线偏移和 Web 画布同源（core/layout.ts + computeEdgeOffsets）

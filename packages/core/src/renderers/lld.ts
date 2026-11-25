@@ -24,6 +24,8 @@ import { ASW_KIND_LABEL, NET_PLANE_LABEL, ROLE_LABEL, STRUCTURE_LABEL } from '..
 import type { NetPlane, SwitchIntent } from '../switch/types'
 import { fillRackSheet } from './rack'
 import { solidFill, styleHeaderRow, writeSectionRow } from './xlsx-style'
+import { roomOf } from '../site'
+import { effectiveLinks } from '../uplink'
 
 // ———————————————— 表名与列定义 ————————————————
 
@@ -497,7 +499,10 @@ interface WiringEntry {
 
 function wiringEntries(project: Project, idx: DeviceIndex): WiringEntry[] {
   const out: WiringEntry[] = []
-  for (const lk of project.links) {
+  // 走 `effectiveLinks`：手工链路 + 上联归属派生的链路。接线表是施工照单领料的东西，
+  // 只读 project.links 会让「已归属但没手工建线」的设备在表里凭空少一根线，
+  // 而项目里没有任何一处报错。去重与派生规则在 uplink.ts，这里不重写。
+  for (const lk of effectiveLinks(project)) {
     const a = idx.byId.get(lk.a.device)
     const b = idx.byId.get(lk.b.device)
     // 端点设备不存在的链路（悬空链路）不进表：两端机柜与 U 位至少有一边对不出来，
@@ -653,7 +658,7 @@ function serverTable(project: Project, idx: DeviceIndex): LldTable {
     .map((d, i) => [
       i + 1,
       show(idx.rackById.get(d.rack)?.datacenter), // 机房：从机柜推导，不给设备逐台填
-      show(idx.rackById.get(d.rack)?.room), // 房间号：同上
+      show(roomOf(project, idx.rackById.get(d.rack))), // 房间号：机房级优先（site.ts 唯一入口）
       zoneOf(idx, d),
       d.name,
       rackNameOf(idx, d),
@@ -689,7 +694,7 @@ function netDeviceTable(project: Project, idx: DeviceIndex): LldTable {
       return [
         i + 1,
         show(idx.rackById.get(d.rack)?.datacenter),
-        show(idx.rackById.get(d.rack)?.room),
+        show(roomOf(project, idx.rackById.get(d.rack))),
         d.name,
         DEVICE_TYPE_LABEL[d.type],
         rackNameOf(idx, d),
@@ -1010,7 +1015,10 @@ export function buildLldManifest(
     .filter((d) => d.type === 'switch' && !idx.intentByName.has(d.name))
     .map((d) => d.name)
 
-  const danglingLinks = project.links
+  // 接线表按有效链路出（手工 + 上联归属派生）。清单里的链路数必须与表同源，
+  // 否则「共 12 条」而表里 13 行，甲方会以为渲染漏了一行
+  const links = effectiveLinks(project)
+  const danglingLinks = links
     .filter((lk) => !idx.byId.has(lk.a.device) || !idx.byId.has(lk.b.device))
     .map((lk) => lk.id)
 
@@ -1025,7 +1033,7 @@ export function buildLldManifest(
       devices: project.devices.length,
       netDevices,
       servers,
-      links: project.links.length,
+      links: links.length,
       serverLinks: tableRows.serverWiring,
       switchLinks: tableRows.switchWiring,
       cables: tables.find((t) => t.key === 'cableBom')?.rows.reduce((n, r) => n + Number(r[3] ?? 0), 0) ?? 0,
@@ -1059,11 +1067,12 @@ export function assertLldConsistent(project: Project, m: LldManifest): void {
         `网络设备 ${m.counts.netDevices}/${expectedNet}`,
     )
   }
-  const wired = project.links.length - m.danglingLinks.length
+  const all = effectiveLinks(project)
+  const wired = all.length - m.danglingLinks.length
   if (m.counts.serverLinks + m.counts.switchLinks !== wired) {
     throw new Error(
       `接线表条目数与链路不一致：服务器接线 ${m.counts.serverLinks} + 交换机接线 ${m.counts.switchLinks}` +
-        ` ≠ 有效链路 ${wired}（总链路 ${project.links.length}，悬空 ${m.danglingLinks.length}）`,
+        ` ≠ 有效链路 ${wired}（总链路 ${all.length}，悬空 ${m.danglingLinks.length}）`,
     )
   }
   // 辅材汇总必须把每一条有效链路的线都算进去：少算一条，现场就少一根，

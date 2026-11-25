@@ -15,6 +15,7 @@
 
 import { inCidr, parseIpCidr } from '../ip'
 import type { Device, Project } from '../model'
+import { effectiveLinks } from '../uplink'
 import { STRUCTURE_LABEL } from '../structure'
 import { STRUCTURE_SLOTS, vlansFor, isSlotValid } from './best-practice'
 import { resolvePanel } from './panel'
@@ -237,7 +238,7 @@ export function deriveIntents(project: Project, options: DeriveOptions = {}): De
         continue
       }
       const peerLinkPorts: Record<string, string[]> = { [a.device.name]: [], [b.device.name]: [] }
-      for (const link of project.links) {
+      for (const link of effectiveLinks(project)) {
         const fromA = localEndpoint(link, a.device.id)
         const fromB = localEndpoint(link, b.device.id)
         if (!fromA || !fromB) continue
@@ -331,7 +332,7 @@ export function deriveIntents(project: Project, options: DeriveOptions = {}): De
     // ---- 端口：链路是事实，按对端类型决定 access / trunk ----
     const bundles: PortBundle[] = []
     let trunkId = 1
-    for (const link of project.links) {
+    for (const link of effectiveLinks(project)) {
       const local = localEndpoint(link, device.id)
       if (!local) continue
       const peer = byId.get(local.peerId)

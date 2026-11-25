@@ -24,6 +24,7 @@ import { parseHostname } from './switch/naming'
 import { speedOfPort } from './switch/panel'
 import { rackConflicts } from './rack-slot'
 import { cableOfMedia, resolveLinkCable } from './cables'
+import { uplinkIssues } from './uplink'
 
 // 序列化：字段顺序固定，保证导出 YAML 可读、可 diff
 export function projectToYaml(p: Project): string {
@@ -132,6 +133,28 @@ export function validateProject(p: Project): ValidationIssue[] {
     issues.push({
       level: 'warn',
       message: `${racksWithoutDc.length} 个机柜未指定机房（${names}${racksWithoutDc.length > 3 ? ' 等' : ''}）：LLD 的机房列会全是 <待补充>`,
+    })
+  }
+
+  // 房间号已改为机房级（`Datacenter.room`）：一个机房一个房间号，逐柜填会让同一串
+  // `A-201` 在十几行里重复、改一处漏一处。老 YAML 的 `Rack.room` 仍被 `roomOf()` 兜底，
+  // 但机房里填了值时以机房为准——两处不一致就是「同一房间两个说法」，必须点名。
+  const dcByKey = new Map(datacenters.map((d) => [`${d.az}\u0000${(d.name ?? '').trim()}`, d]))
+  const legacyRooms = p.racks.filter((r) => (r.room ?? '').trim() !== '')
+  for (const r of legacyRooms) {
+    const dc = dcByKey.get(`${r.az}\u0000${(r.datacenter ?? '').trim()}`)
+    const dcRoom = (dc?.room ?? '').trim()
+    if (dcRoom && dcRoom !== (r.room ?? '').trim()) {
+      issues.push({
+        level: 'warn',
+        message: `机柜 ${r.name} 的逐柜房间号「${r.room}」与机房「${dc!.name}」的房间号「${dcRoom}」不一致：房间号以机房为准，逐柜值已不参与 LLD`,
+      })
+    }
+  }
+  if (legacyRooms.length > 0) {
+    issues.push({
+      level: 'warn',
+      message: `${legacyRooms.length} 个机柜还带逐柜房间号（${legacyRooms.slice(0, 3).map((r) => r.name).join('、')}${legacyRooms.length > 3 ? ' 等' : ''}）：房间号已改为机房级，填到机房上即可整组共用`,
     })
   }
 
@@ -264,6 +287,9 @@ export function validateProject(p: Project): ValidationIssue[] {
       message: `机柜 ${rack.name} 的 ${us} 同时分配给了 ${a.name} 与 ${b.name}：同一 U 装不下两台设备`,
     })
   }
+
+  // 上联归属：指向不存在的设备 / 非交换机 → error；交换机填归属、同柜重复归属 → warn
+  for (const issue of uplinkIssues(p)) issues.push(issue)
 
   for (const lk of p.links) {
     for (const [side, ep] of [['本端', lk.a], ['对端', lk.b]] as const) {

@@ -9,6 +9,7 @@
 // 要恢复自动布局，由调用方清空 pos（Web 的「重置布局」就是干这个）。
 
 import type { Device, Project } from './model'
+import { effectiveLinks } from './uplink'
 
 export interface TopoNode {
   device: Device
@@ -77,9 +78,10 @@ export function layoutTopology(project: Project): { nodes: TopoNode[]; edges: To
 
   // 只保留两端设备都存在的链路：端点被删掉的链路（悬空链路）画不出来，
   // 硬画会把线接到不存在的坐标上。计数不在这里报，由 LLD 清单统一点名。
+  // 用 `effectiveLinks`：上联归属派生的线也是真实的连接，拓扑图上看不到会以为没接上。
   const nodeById = new Map(nodes.map((n) => [n.device.id, n]))
   const edges: TopoEdge[] = []
-  for (const lk of project.links) {
+  for (const lk of effectiveLinks(project)) {
     const a = nodeById.get(lk.a.device)
     const b = nodeById.get(lk.b.device)
     if (!a || !b || !byId.has(lk.a.device) || !byId.has(lk.b.device)) continue

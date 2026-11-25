@@ -1,6 +1,6 @@
 import type { Project } from '@rdesign/core'
 import {
-  TODO, buildCableBom, buildWiringTables, renderLinksCsv, renderLinksMarkdown, renderLinksXlsx,
+  TODO, buildCableBom, buildWiringTables, effectiveLinks, renderLinksCsv, renderLinksMarkdown, renderLinksXlsx,
 } from '@rdesign/core'
 import { downloadFile, downloadXlsx } from '@/lib/export'
 import { Button } from '@/components/ui/button'
@@ -26,8 +26,12 @@ export default function LinkTable({ project }: { project: Project }) {
   const bom = buildCableBom(project)
   const tables = [...wiring, bom]
   const listed = wiring.reduce((n, t) => n + t.rows.length, 0)
-  // 端点设备不存在的链路两张表都不收，这里必须点名，否则「共 10 条」而表里 9 行
-  const dangling = project.links.length - listed
+  // 总数取有效链路（手工 + 上联归属派生）：只数手工的话，「共 10 条」而表里 11 行，
+  // 会被当成渲染漏了数据
+  const all = effectiveLinks(project)
+  const derived = all.length - project.links.length
+  // 端点设备不存在的链路两张表都不收，这里必须点名，否则「共 11 条」而表里 10 行
+  const dangling = all.length - listed
   const countOf = (key: 'serverWiring' | 'switchWiring'): number =>
     wiring.find((t) => t.key === key)?.rows.length ?? 0
   // 辅材根数取自汇总的「数量」列求和，与接线表行数应当一致（不一致说明有链路没算出线缆）
@@ -47,7 +51,7 @@ export default function LinkTable({ project }: { project: Project }) {
           <FileText className="h-3.5 w-3.5" /> Markdown
         </Button>
         <span className="text-muted-foreground font-mono text-xs">
-          共 {project.links.length} 条链路 · 服务器接线 {countOf('serverWiring')} / 交换机接线 {countOf('switchWiring')} · 辅材 {cableCount} 根 / {bom.rows.length} 种规格
+          共 {all.length} 条链路{derived > 0 ? `（含上联派生 ${derived}）` : ''} · 服务器接线 {countOf('serverWiring')} / 交换机接线 {countOf('switchWiring')} · 辅材 {cableCount} 根 / {bom.rows.length} 种规格
         </span>
       </div>
 

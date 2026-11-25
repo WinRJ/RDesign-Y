@@ -10,7 +10,7 @@
 // 大写主机名在 core 里是 error，早一步修正比事后找错省事。
 
 import { useEffect, useMemo, useState } from 'react'
-import type { AswKind, Device, Link, NetworkSegment, NetPlane, NetworkStructure, Project, Rack } from '@rdesign/core'
+import type { AswKind, Device, Link, NetworkSegment, NetPlane, NetworkStructure, Project, Rack, Uplink } from '@rdesign/core'
 import {
   uid,
   ASW_KINDS,
@@ -21,10 +21,18 @@ import {
   NET_PLANES,
   NET_PLANE_LABEL,
   NETWORK_STRUCTURES,
+  effectiveLinks,
+  addUplink,
+  updateUplink,
+  removeUplink,
+  uplinkLinkId,
+  UPLINK_LINK_PREFIX,
   rackTree,
   removeAz,
   removeDatacenter,
   renameDatacenter,
+  resolveUplinkPorts,
+  setDatacenterRoom,
   STRUCTURE_LABEL,
   asHostnameInput,
   findRoleOption,
@@ -32,6 +40,8 @@ import {
   findOccupant,
   getCategoryByType,
   inCidr,
+  isAccessSwitch,
+  isOobSwitch,
   modelsOf,
   normalizeServerHostname,
   placeDevice,
@@ -413,9 +423,15 @@ function FormNode({
   defaultOpen?: boolean
 }) {
   const [open, setOpen] = useState(defaultOpen)
-  // 二级（Region）是一张卡：白底 + 左主色条。三级（AZ）不再套框，只用缩进与左虚线——
-  // 三层各画一个同色实线框，就是「框里有框、框框同色」，第一眼分不出哪个是哪一个
-  const shell = level === 2 ? 'form-card form-card--struct' : 'form-sub'
+  // 二级（Region）是一张卡：白底 + 左主色条。三级（AZ）与四级（机房）同样是白底卡，
+  // 但去阴影、色条更淡、层层缩进——一层有卡一层没卡，同一栏看起来就像只画了一半
+  // （2026-11-25 RJ 反馈：AZ / 机房那块跟下面设备卡的风格不一致）。
+  const shell =
+    level === 2
+      ? 'form-card form-card--struct'
+      : level === 3
+        ? 'form-card form-card--struct form-card--nested'
+        : 'form-card form-card--nested form-card--leaf'
   const indent = level === 4 ? 'ml-1.5' : ''
   return (
     <div className={`${indent} ${shell}`}>
@@ -956,11 +972,18 @@ function RackForm({ project, setProject }: Omit<Props, 'activeTab'>) {
   }
 
   /**
-   * 一行机柜：**房间号 → 机柜名 → U 数**。
+   * 还带逐柜房间号（`Rack.room`）的机柜名。房间号已改到机房级，柜级字段只为老 YAML 兜底；
+   * 界面上点名出来，让人知道「这条柜还挂着一个不再起作用的旧值」，而不是悄悄以机房为准。
+   */
+  const legacyRoomsOf = (racks: Rack[]): string[] =>
+    racks.filter((r) => (r.room ?? '').trim()).map((r) => `${r.name}=${r.room}`)
+
+  /**
+   * 一行机柜：**机柜名 → U 数**。
    *
-   * 房间号排在机柜名前：核一台柜先看「在哪个房间」，再看「几号柜」；以前房间号在后面
-   * 还单独占一行，一屏五六台柜就多出五六行空白。它是 `Rack.room`（进 LLD 房间号列），
-   * 与「机房」不是一回事——机房在上一层，一处定义、整组机柜共用。
+   * 房间号不在这一行（2026-11-25 RJ 反馈）：一个机房十几台机柜，逐行印同一个
+   * `A-201` 既重复又让人误以为每台柜各有一个房间号。房间号已提到机房级
+   * （`Datacenter.room`，见上方机房节点的房间号输入），机柜行只留柜名与 U 数。
    *
    * 写成闭包而不是组件：内联组件每次渲染都是新类型，输入框会失焦。
    * mode：`dc` 挂在机房下（不出现机房下拉）/ `loose` 未分配机房（给「指定机房」）/
@@ -969,16 +992,7 @@ function RackForm({ project, setProject }: Omit<Props, 'activeTab'>) {
   const rackRow = (r: Rack, mode: 'dc' | 'loose' | 'orphan') => (
     <div key={r.id} className="flex flex-wrap items-center gap-1.5">
       <Input
-        className={`${inputCls} w-16`}
-        value={r.room ?? ''}
-        title="房间号（可选）：同一机房可以有多个房间，这一列会进 LLD 的房间号列"
-        onChange={(e) =>
-          patch((p) => ({ ...p, racks: p.racks.map((x) => (x.id === r.id ? { ...x, room: e.target.value || undefined } : x)) }))
-        }
-        placeholder="房间号"
-      />
-      <Input
-        className={`${inputCls} w-20`}
+        className={`${inputCls} w-24`}
         value={r.name}
         onChange={(e) => patch((p) => ({ ...p, racks: p.racks.map((x) => (x.id === r.id ? { ...x, name: e.target.value } : x)) }))}
         placeholder="机柜名"
@@ -1170,6 +1184,29 @@ function RackForm({ project, setProject }: Omit<Props, 'activeTab'>) {
                     {dc.racks.length === 0 && (
                       <p className="text-muted-foreground font-mono text-[10px]">还没有机柜：点上面的「+ 机柜」添加</p>
                     )}
+                    {/* 房间号在机房这一级（2026-11-25 RJ 定）：一个机房一个房间号，
+                        填一次整组机柜共用。逐柜窗口里再也没有这一列——同一串 A-201
+                        在十几行里重复，改一处漏一处就凭空多出一个房间。 */}
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-muted-foreground shrink-0 font-mono text-[10px]">房间号</span>
+                      <Input
+                        className={`${inputCls} w-24`}
+                        value={(project.datacenters ?? []).find((d) => d.az === block.az && d.name === dc.name)?.room ?? ''}
+                        placeholder="如 A-201"
+                        title="房间号：该机房下所有机柜共用，进 LLD 的「房间号」列"
+                        onChange={(e) => patch((p) => setDatacenterRoom(p, block.az, dc.name, e.target.value))}
+                      />
+                      <span className="text-muted-foreground font-mono text-[10px]">
+                        {dc.racks.length > 0 ? `${dc.racks.length} 个机柜共用` : '该机房还没有机柜'}
+                      </span>
+                    </div>
+                    {legacyRoomsOf(dc.racks).length > 0 && (
+                      <p className="font-mono text-[10px] leading-relaxed text-amber-700">
+                        本机房有 {legacyRoomsOf(dc.racks).length} 个机柜还带着逐柜房间号（
+                        {legacyRoomsOf(dc.racks).slice(0, 3).join('、')}
+                        {legacyRoomsOf(dc.racks).length > 3 ? ' 等' : ''}）：房间号以机房为准，填上面的房间号即覆盖
+                      </p>
+                    )}
                     {dc.racks.map((r) => rackRow(r, 'dc'))}
                   </FormNode>
                 ) : (
@@ -1233,6 +1270,7 @@ function RackForm({ project, setProject }: Omit<Props, 'activeTab'>) {
               onSlotChange={(kv, extra, relocate) => commitSlot(d, kv, extra, relocate)}
               onRackChange={(rackId) => changeRack(d, rackId)}
               onDelete={() => patch((p) => ({ ...p, devices: p.devices.filter((x) => x.id !== d.id) }))}
+              onUplink={(fn) => patch(fn)}
             />
           ))
         )}
@@ -1241,13 +1279,147 @@ function RackForm({ project, setProject }: Omit<Props, 'activeTab'>) {
   )
 }
 
-function DeviceCard({ device, project, onChange, onSlotChange, onRackChange, onDelete }: {
+/**
+ * 上联归属：这台设备接到哪几台交换机。
+ *
+ * 为什么值得单独一块而不是让人逐条去链路页签建线：规划时先定「谁进哪个接入组」，
+ * 端口是这一步的产物。带外口的写法就是 `IPMI`、业务口是 `T1/T2/T3`，逐条手敲既慢
+ * 又容易写成 `T0`、`GE1`。归属填好后接线表自动出这几行（`effectiveLinks`），
+ * 交换机侧端口与介质仍留给人——那两项按面板与现场定，推导必错。
+ */
+function UplinkBlock({ device, project, onUplink }: {
+  device: Device
+  project: Project
+  onUplink: (fn: (p: Project) => Project) => void
+}) {
+  // 默认收起：几十台服务器全展开，每台多三四行，右栏会被拉成一条长卷。
+  // 收起时标题里直接写清「接到哪几台 + 端口」，扫一眼就能核对。
+  const [open, setOpen] = useState(false)
+  const uplinks = device.uplinks ?? []
+  const switches = project.devices.filter((d) => d.type === 'switch')
+  const nameOf = (id: string) => project.devices.find((d) => d.id === id)?.name ?? '（设备已删除）'
+  const ports = resolveUplinkPorts(project, device)
+  // 端口以链路里实际写的为准：归属只给默认值，连线表里人工改过的端口不能被推导冲掉
+  const linkOf = (switchId: string) => project.links.find((lk) => lk.id === uplinkLinkId(device.id, switchId))
+  const portOf = (u: Uplink, i: number) => linkOf(u.switch)?.a.port || u.port || ports[i]
+  // 这条线是用户自己建的（不是归属派生的）：端口/介质以那条链路为准，这里只提示
+  const manualLinkOf = (switchId: string) =>
+    project.links.find(
+      (lk) =>
+        !lk.id.startsWith(UPLINK_LINK_PREFIX) &&
+        ((lk.a.device === device.id && lk.b.device === switchId) ||
+          (lk.b.device === device.id && lk.a.device === switchId)),
+    )
+
+  const add = () => {
+    const taken = new Set(uplinks.map((u) => u.switch))
+    // 默认给「最可能想连的那台」：接入 ASW/ISW 在前，带外次之，汇聚/核心最后。
+    // 按 devices 顺序取第一台会把 PSW 排在前面，而 PSW 推不出端口，等于每次都要手改
+    const rank = (s: Device) => (isAccessSwitch(s) ? 0 : isOobSwitch(s) ? 1 : 2)
+    const next = [...switches].sort((a, b) => rank(a) - rank(b)).find((s) => !taken.has(s.id))
+    if (!next) {
+      setOpen(true)
+      return
+    }
+    onUplink((p) => addUplink(p, device.id, { switch: next.id }))
+  }
+
+  return (
+    <div className="space-y-1.5">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="text-muted-foreground flex w-full items-center gap-1 border-t border-dashed border-border pt-1.5 font-mono text-[10px] hover:text-primary"
+        aria-expanded={open}
+      >
+        {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+        <span>上联交换机</span>
+        <span className="ml-auto truncate">
+          {uplinks.length === 0
+            ? '未设置'
+            : uplinks.map((u, i) => `${nameOf(u.switch)}:${portOf(u, i) || '—'}`).join(' · ')}
+        </span>
+      </button>
+
+      {open && (
+        <div className="space-y-1.5">
+          {uplinks.length === 0 && (
+            <p className="text-muted-foreground font-mono text-[10px] leading-relaxed">
+              还没有归属：点下面的「+ 交换机」选它接到哪台交换机
+            </p>
+          )}
+          {uplinks.map((u, i) => (
+            <div key={`${u.switch}-${i}`} className="flex items-center gap-1.5">
+              <Select
+                value={u.switch}
+                onValueChange={(v) => onUplink((p) => updateUplink(p, device.id, i, { ...u, switch: v }))}
+              >
+                <SelectTrigger className={`${inputCls} flex-1`} title="所属交换机">
+                  <SelectValue placeholder="交换机" />
+                </SelectTrigger>
+                <SelectContent>
+                  {switches.map((s) => (
+                    <SelectItem key={s.id} value={s.id} className="font-mono text-xs">
+                      {s.name}{s.role ? ` · ${s.role}` : ''}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Input
+                className={`${inputCls} w-16`}
+                value={u.port ?? ''}
+                placeholder={portOf(u, i) || '端口'}
+                title={`设备侧端口：留空按类型自动（带外交换机 → IPMI，接入 ASW/ISW → T1/T2…）；当前为「${portOf(u, i) || '推不出，请手填'}」`}
+                onChange={(e) => onUplink((p) => updateUplink(p, device.id, i, { ...u, port: e.target.value || undefined }))}
+              />
+              <Input
+                className={`${inputCls} w-24`}
+                value={u.switchPort ?? ''}
+                placeholder="交换机口"
+                title="交换机侧端口（如 10GE1/0/1）：不自动推导——端口排布按面板与规划人工定"
+                onChange={(e) => onUplink((p) => updateUplink(p, device.id, i, { ...u, switchPort: e.target.value || undefined }))}
+              />
+              {manualLinkOf(u.switch) && (
+                <span
+                  className="shrink-0 font-mono text-[9px] text-slate-400"
+                  title="这条线在「连线表」里已手工建立：接线表的端口、介质、长度以那条链路为准，这里的端口不覆盖它"
+                >
+                  已有链路
+                </span>
+              )}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 w-6 shrink-0 p-0 text-slate-400 hover:text-red-600"
+                title="移除这条上联（派生出的接线行一并消失）"
+                onClick={() => onUplink((p) => removeUplink(p, device.id, i))}
+              >
+                <Trash2 className="h-3 w-3" />
+              </Button>
+            </div>
+          ))}
+          <div className="flex items-center gap-1.5">
+            <Button variant="ghost" size="sm" className="h-6 gap-1 px-1.5 text-xs" onClick={add}>
+              <Plus className="h-3 w-3" /> 交换机
+            </Button>
+            <span className="text-muted-foreground font-mono text-[10px]">
+              带外 → IPMI，接入 ASW/ISW → T1/T2…
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function DeviceCard({ device, project, onChange, onSlotChange, onRackChange, onDelete, onUplink }: {
   device: Device
   project: Project
   onChange: (kv: Partial<Device>) => void
   onSlotChange: (kv: { u?: number; height?: number }, extra?: Partial<Device>, relocate?: boolean) => void
   onRackChange: (rackId: string) => void
   onDelete: () => void
+  onUplink: (fn: (p: Project) => Project) => void
 }) {
   const category = getCategoryByType(device.type)
   const [vendor, setVendor] = useState<string>('')
@@ -1543,6 +1715,10 @@ function DeviceCard({ device, project, onChange, onSlotChange, onRackChange, onD
         </div>
       )}
 
+      {/* 上联归属：只有非交换机才有「属于哪台交换机」这回事。交换机之间的互联走链路页签
+          （M-LAG / 堆叠 / 交叉上联用一条「属于」表达不了） */}
+      {device.type !== 'switch' && <UplinkBlock device={device} project={project} onUplink={onUplink} />}
+
       {/* 第四行：台账折叠区。默认收起——真实项目几十台设备，全展开会把右侧面板拉成一条长卷 */}
       <button
         type="button"
@@ -1623,6 +1799,8 @@ function LinksForm({ project, setProject }: Omit<Props, 'activeTab'>) {
    * 而行内三行控件的顺序固定，收起后「A:口 ↔ B:口 + 介质」已经够核对连线。
    */
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
+  // 派生链路数：手工列表只显示自己那部分，多出来的必须点名
+  const derived = effectiveLinks(project).filter((lk) => lk.id.startsWith('lk-up-')).length
 
   return (
     <div>
@@ -1638,6 +1816,13 @@ function LinksForm({ project, setProject }: Omit<Props, 'activeTab'>) {
           }))
         }
       >
+        {/* 上联归属派生出来的线不在这里编辑：它的端口与交换机由设备卡的「上联交换机」决定。
+            只在这里点名条数——不点的话，接线表比这个列表多几行，会被当成渲染漏数据 */}
+        {derived > 0 && (
+          <p className="text-muted-foreground font-mono text-[10px] leading-relaxed">
+            另有 {derived} 条链路由「设备属于哪台交换机」自动派生，不在下表编辑：设备卡 →「上联交换机」
+          </p>
+        )}
         {project.links.map((lk) => {
           const open = !collapsed[lk.id]
           const nameOf = (id: string) => project.devices.find((d) => d.id === id)?.name ?? '未选设备'
