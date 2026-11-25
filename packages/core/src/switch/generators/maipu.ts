@@ -7,8 +7,8 @@
 //  · SSH 只需 ip ssh server；聚合口为 link-aggregation<ID>
 //  · M-LAG 为 mlag domain + node id + keepalive ip，缺省复用管理口与 MGMT VRF
 
-import { PRESET, TODO, mlagEnabled } from '../presets'
-import { vlanScopeHint, vlansFor } from '../best-practice'
+import { PRESET, defaultVlansFor, TODO, mlagEnabled } from '../presets'
+import { vlanScopeHint } from '../best-practice'
 import {
   CfgWriter,
   SEP,
@@ -19,6 +19,7 @@ import {
   writeFooter,
   writeHeader,
 } from '../writer'
+import { composePlanes } from '../config-planes'
 import { panelBasis, planBgp, planBundles, planL3Links, planOspf, planUnusedPorts, prefixToWildcard } from '../plan'
 import { planGateways } from '../gateway'
 import type { LocalUser, MgmtConfig, SwitchIntent } from '../types'
@@ -37,14 +38,13 @@ function maipuRole(u: LocalUser): string {
 }
 
 export function generateMaipuDefaults(intent: SwitchIntent): string {
-  const w = new CfgWriter()
+  const w = new CfgWriter(composePlanes(intent))
   const mgmt: MgmtConfig = intent.mgmt ?? {}
   const vrf = mgmt.vrf ?? PRESET.mgmtVrf
   const mlag = mlagEnabled(intent)
   const trunkId = intent.mlag?.peerLinkTrunkId ?? PRESET.peerLinkTrunkId
 
   writeHeader(w, intent, {
-    scope: '管理平面 / AAA 与 SSH / 系统服务 / SNMPv3 / VLAN 平面 / 二层防护 / M-LAG / 端口平面 / 路由平面',
     outOfScope: 'NQA/BFD、IPv6 路由',
   })
 
@@ -191,12 +191,13 @@ export function generateMaipuDefaults(intent: SwitchIntent): string {
 
   for (const line of vlanScopeHint(intent.structure, intent.role, intent.plane, intent.aswKind, intent.vlans ?? [], {
     collapsed: intent.collapsed,
+    roles: intent.roles,
   })) {
     w.comment(line)
   }
   const vlans = [...(intent.vlans ?? [])].sort((a, b) => a.id - b.id)
   if (vlans.length === 0) {
-    if (vlansFor(intent.structure, intent.role, intent.plane, intent.aswKind, { collapsed: intent.collapsed }).length > 0) {
+    if (defaultVlansFor(intent).length > 0) {
       w.comment(`VLAN 清单未提供：${TODO}`)
     }
   } else {
@@ -266,6 +267,8 @@ export function generateMaipuDefaults(intent: SwitchIntent): string {
   w.blank()
   w.add('end')
   w.comment('核对无误后保存：write')
+
+  w.endPlanes()
 
   writeFooter(w, intent)
   return w.toString()

@@ -168,11 +168,13 @@ test('文件头与末尾都给出待补充提示与清单', () => {
 })
 
 test('collectMissing 覆盖管理/AAA/SNMP/心跳/环回', () => {
+  // 给上路由：loopback 是路由 ID，只在规划了 OSPF/BGP 时才属必备项（见下一条测试）
   const bare: SwitchIntent = createDefaultIntent({
     hostname: 'x',
     vendor: 'huawei',
     role: 'ASW',
     structure: 'triple-fused',
+    routing: { ospf: { enabled: true } },
   })
   const fields = collectMissing(bare).map((m) => m.field)
   for (const f of [
@@ -189,6 +191,21 @@ test('collectMissing 覆盖管理/AAA/SNMP/心跳/环回', () => {
     assert.ok(fields.includes(f), `缺少缺项: ${f}`)
   }
   assert.ok(!fields.some((f) => f.startsWith('mlag.')), '未启用 M-LAG 时不应报 MLAG 缺项')
+})
+
+test('不规划路由时不点名要 loopback（否则与被裁掉的路由平面矛盾）', () => {
+  const bare = createDefaultIntent({ hostname: 'x', vendor: 'huawei', role: 'ASW', structure: 'triple-fused' })
+  const fields = collectMissing(bare).map((m) => m.field)
+  assert.ok(!fields.includes('loopback.ip'), '没有路由平面却要求 loopback 地址：清单与正文自相矛盾')
+})
+
+test('h3c / zte 不要求 SNMP 口令（这两家没有可落地的 SNMP 段）', () => {
+  for (const vendor of ['h3c', 'zte'] as const) {
+    const bare = createDefaultIntent({ hostname: 'x', vendor, role: 'ASW', structure: 'triple-fused' })
+    const fields = collectMissing(bare).map((m) => m.field)
+    assert.ok(!fields.includes('snmp.authPassword'), `${vendor} 不应要求 SNMP 认证口令`)
+    assert.ok(fields.includes('mgmt.ip'), `${vendor} 仍应报管理口缺项（不是整段失效）`)
+  }
 })
 
 test('collectMissing 不要求本就不终结 VLAN 的角色交 VLAN 清单', () => {

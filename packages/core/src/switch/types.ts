@@ -45,6 +45,66 @@ export const ROLE_LABEL: Record<SwitchRole, string> = {
 export const SWITCH_ROLES: SwitchRole[] = ['CSW', 'PSW', 'ISW', 'ASW', 'OGSW', 'OSW', 'OASW', 'SSW']
 
 /**
+ * 参考模板里没有 SNMPv3 段的厂商。
+ * 这不是“能力分级”，是事实：这两家的模板里该段只有占位说明，没有可核对的命令。
+ * 因此生成时不输出空壳段落，文件头写明原因；缺项收集也不再要求 SNMP 口令。
+ */
+export const SNMP_TEMPLATE_MISSING: VendorId[] = ['h3c', 'zte']
+
+/**
+ * 配置平面：生成器输出的一节（`# ---- 标题 ----`）就是一个平面。
+ *
+ * 为什么把平面做成显式装配单位，而不是生成器里写死的顺序：
+ *  · 可读性——一份几百行的配置要能按平面定位，而不是从头读到尾；
+ *  · 可组合——角色复用（一台设备既是 ASW 又是存储网关）时，平面取并集即可，
+ *    不必为每种组合再写一个生成器分支；
+ *  · 可裁剪——不涉及的平面直接不输出，避免出现「本段跳过」一类空壳段落。
+ *
+ * 装配规则在 `config-planes.ts`，本文件只定义词汇。
+ */
+export type ConfigPlaneId =
+  | 'mgmt'
+  | 'aaa'
+  | 'service'
+  | 'snmp'
+  | 'vlan'
+  | 'l2guard'
+  | 'mlag'
+  | 'ports'
+  | 'routing'
+  | 'gateway'
+  | 'unused'
+
+/** 平面顺序即输出顺序；改顺序会改全部快照，需逐份读 diff */
+export const CONFIG_PLANE_IDS: ConfigPlaneId[] = [
+  'mgmt',
+  'aaa',
+  'service',
+  'snmp',
+  'vlan',
+  'l2guard',
+  'mlag',
+  'ports',
+  'routing',
+  'gateway',
+  'unused',
+]
+
+export const CONFIG_PLANE_LABEL: Record<ConfigPlaneId, string> = {
+  mgmt: '管理平面',
+  aaa: 'AAA 与 SSH',
+  service: '系统服务',
+  snmp: 'SNMPv3',
+  vlan: 'VLAN 平面',
+  l2guard: '二层防护',
+  mlag: 'M-LAG',
+  ports: '端口平面',
+  routing: '路由平面',
+  gateway: 'VLAN-IF 网关',
+  unused: '未使用端口',
+}
+
+/**
  * 网络平面。定义已上移到 `core/src/plane.ts`——规划模型（`Device.ips`、
  * `Project.networks`）也要用它，而 model 不能反向依赖 switch 域。
  * 这里 import 一份供本文件内的字段类型使用，同时 re-export 不破坏既有的
@@ -356,6 +416,20 @@ export interface SwitchIntent {
   /** ASW 的下挂用途；决定该 ASW 终结哪组 VLAN。缺省按 compute 处理 */
   aswKind?: AswKind
   /**
+   * 角色复用：一台设备同时承担多个配置角色时在这里列出，主角色仍写 `role`
+   * （`role` 决定文件名、头部标注与 M-LAG 配对判据，`roles` 只参与取并集）。
+   *
+   * 典型场景：一台设备既是 ASW 又兼存储网关、或 ASW 与 ISW 复用。
+   * 不给 `roles` 就是单角色，行为与以前完全一致。
+   */
+  roles?: SwitchRole[]
+  /**
+   * 显式指定本机生成哪些平面，顺序不敏感（按 `CONFIG_PLANE_IDS` 排序输出）。
+   * 缺省时按角色与已录数据自动组合，规则见 `config-planes.ts`。
+   * 显式给出后依赖缺失会被自动补回，并在文件头写明补了哪几段——不静默改你的选择。
+   */
+  planes?: ConfigPlaneId[]
+  /**
    * 本机是否把 ASW 与 ISW 复用在一台设备上（同机双角色）。
    * 最佳实践只在“ASW 与 ISW 复用”时才允许 ISW 侧配 VLAN 92；默认不复用，ISW 不终结 92。
    */
@@ -378,4 +452,15 @@ export interface MissingItem {
   field: string
   /** 人话说明 */
   hint: string
+}
+
+/**
+ * 本机是否规划了动态路由。
+ *
+ * 放在这里而不是 `config-planes.ts`：装配层要用它判断路由平面是否输出，
+ * 缺项收集要用它判断 loopback 地址是否必填——两处必须同一判据，
+ * 各写一遍迟早出现“路由段没输出、清单却要 loopback”这种自相矛盾。
+ */
+export function routingEnabled(intent: SwitchIntent): boolean {
+  return Boolean(intent.routing?.ospf?.enabled || intent.routing?.bgp?.enabled)
 }

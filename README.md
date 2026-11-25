@@ -129,8 +129,9 @@ npm run cli -- envcheck facts.json -o 环境检查.md
 npm run cli -- envcheck facts.json --project examples/sample.yaml -o 环境检查.md
 
 # 检查与构建
-npm test               # core 26 个文件 + web 1 个文件（项数以输出为准）
-                       # 含五厂商全文快照、型号面板、规划表导入、批量规划、最佳实践、端口与路由、文档一致性等
+npm test               # core 27 个文件 + web 1 个文件（项数以输出为准）
+                       # 含五厂商全文快照、型号面板、规划表导入、批量规划、最佳实践、端口与路由、
+                       # 配置平面装配、文档一致性等
 npm run test:update -w @rdesign/core   # 重写五厂商配置全文快照（必须逐行读 diff 再更新）
 npm run test:cases     # 重新生成 docs/测试用例.md（改了 test(...) 之后跑；忘了跑 npm test 会报错）
 npm run check          # core 构建 + Web TypeScript 检查

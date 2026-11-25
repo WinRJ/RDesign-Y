@@ -89,6 +89,16 @@ export {
   type PanelResult,
 } from './panel'
 export { planGateways, type PlannedGateway } from './gateway'
+export {
+  CONFIG_PLANES,
+  composePlanes,
+  planeOfSectionTitle,
+  planesLabel,
+  sectionTitleOf,
+  type ConfigPlaneMeta,
+  type PlaneComposition,
+  type PlaneSkip,
+} from './config-planes'
 export { CfgWriter, prefixToMask, hourOffset } from './writer'
 export { parseSwitchIntent, switchIntentTemplate, intentToYaml } from './intent-yaml'
 export {

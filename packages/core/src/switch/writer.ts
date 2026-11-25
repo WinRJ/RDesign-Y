@@ -6,43 +6,95 @@
 //  · 未提供参数输出 <待补充>，文件末尾统一列清单，避免“看着像配好了”
 
 import { TODO, collectMissing, usesBestPracticeVlans } from './presets'
-import { ROLE_LABEL, STRUCTURE_LABEL, VENDOR_LABEL, type SwitchIntent } from './types'
+import {
+  ROLE_LABEL,
+  STRUCTURE_LABEL,
+  VENDOR_LABEL,
+  type ConfigPlaneId,
+  type SwitchIntent,
+} from './types'
+import { planeLabel, planeOfSectionTitle, planesLabel, type PlaneComposition } from './config-planes'
 
 export const SEP = '#'
 
+/** 缓冲行：字符串立即定稿；函数在 toString() 时求值（用于“覆盖清单”这类要等全文写完才知道的内容） */
+type CfgLine = string | (() => string)
+
 /** 行缓冲器；链式调用，最后 toString() */
 export class CfgWriter {
-  private readonly buf: string[] = []
+  private readonly buf: CfgLine[] = []
   private readonly stack: number[] = []
   private depth = 0
+  /** 当前段被装配层略过时不落地，但缩进与块栈仍要照常演进，否则后续段缩进会错 */
+  private suppressed = false
+  /** 实际输出的平面（按出现顺序）；文件头的“覆盖”以它为准，不以计划清单为准 */
+  private readonly emitted: ConfigPlaneId[] = []
+  /** 装配结果；未传入则所有段落照常输出（测试与临时拼接场景） */
+  readonly composition?: PlaneComposition
+
+  constructor(composition?: PlaneComposition) {
+    this.composition = composition
+  }
+
+  private emit(...lines: string[]): void {
+    if (this.suppressed) return
+    for (const l of lines) this.buf.push(l)
+  }
 
   /** 追加若干行（自动套用当前缩进） */
   add(...lines: string[]): this {
-    for (const l of lines) this.buf.push(this.depth ? ' '.repeat(this.depth) + l : l)
+    for (const l of lines) this.emit(this.depth ? ' '.repeat(this.depth) + l : l)
     return this
+  }
+
+  /**
+   * 追加一行“稍后求值”的内容。
+   * 用途：文件头要写“本文件实际覆盖哪些平面”，而这句话只有在全文写完时才知道真假——
+   * 计划输出的段落可能因为没有内容而整段不落地，写死清单就会出现“覆盖写了、正文没有”。
+   */
+  defer(fn: () => string): this {
+    if (!this.suppressed) this.buf.push(fn)
+    return this
+  }
+
+  /** 实际输出的平面清单（按出现顺序，去重） */
+  emittedPlanes(): ConfigPlaneId[] {
+    return [...this.emitted]
   }
 
   /** 空行 */
   blank(): this {
-    this.buf.push('')
+    this.emit('')
     return this
   }
 
   /** 独占一行的注释（多行自动逐行加 #） */
   comment(...lines: string[]): this {
-    for (const l of lines) this.buf.push(l ? `# ${l}` : '#')
+    for (const l of lines) this.emit(l ? `# ${l}` : '#')
     return this
   }
 
-  /** 分节头： # / # ---- 标题 ---- / # */
+  /**
+   * 分节头： # / # ---- 标题 ---- / #
+   *
+   * 标题同时是“这段属于哪个平面”的声明——装配层没列入的平面，整段连标题一起不输出。
+   * 认不出的标题按“始终输出”处理，并由 config-planes.test.ts 兜底拦截（新增段落必须登记）。
+   */
   section(title: string): this {
-    this.buf.push(SEP, `# ---- ${title} ----`, SEP)
+    const plane = planeOfSectionTitle(title)
+    if (this.composition && plane && !this.composition.included.includes(plane)) {
+      this.suppressed = true
+      return this
+    }
+    this.suppressed = false
+    if (plane && !this.emitted.includes(plane)) this.emitted.push(plane)
+    this.emit(SEP, `# ---- ${title} ----`, SEP)
     return this
   }
 
   /** 进入配置块：写头行并缩进 */
   open(head: string, indent = 4): this {
-    this.buf.push(head)
+    this.emit(head)
     this.depth = indent
     return this
   }
@@ -56,22 +108,35 @@ export class CfgWriter {
   /** 进入可嵌套的配置块（中兴等厂商存在多层子模式） */
   enter(head: string, step = 4): this {
     this.stack.push(this.depth)
-    this.buf.push(this.depth ? ' '.repeat(this.depth) + head : head)
+    this.emit(this.depth ? ' '.repeat(this.depth) + head : head)
     this.depth += step
     return this
   }
 
   /** 退出嵌套块；closeLine 用于 `$` / `exit` / `quit` 一类结束行 */
   leave(closeLine?: string): this {
-    if (closeLine) this.buf.push(' '.repeat(this.depth) + closeLine)
+    if (closeLine) this.emit(' '.repeat(this.depth) + closeLine)
     this.depth = this.stack.pop() ?? 0
+    return this
+  }
+
+  /**
+   * 显式结束平面区：文件尾（return / save / 待补充清单）不属于任何平面，必须写出来。
+   *
+   * 为什么需要它：抑制状态是“持续到下一个 section”的，而各段的辅助函数在没有内容时会
+   * **提前 return、连 section 都不调用**。若最后被抑制的段落之后恰好全是这种空段，
+   * 状态就没人解封，文件尾会被整段吞掉——待补充清单消失，恰恰是最危险的那种“看起来完整”。
+   */
+  endPlanes(): this {
+    this.suppressed = false
     return this
   }
 
   toString(): string {
     // 合并连续空行，去掉首尾空行
     const out: string[] = []
-    for (const l of this.buf) {
+    for (const entry of this.buf) {
+      const l = typeof entry === 'function' ? entry() : entry
       if (l === '' && out[out.length - 1] === '') continue
       out.push(l)
     }
@@ -88,22 +153,51 @@ export function timestamp(d = new Date()): string {
 }
 
 export interface HeaderOptions {
-  /** 本文件覆盖的平面，如 “管理平面 / VLAN / 二层防护 / M-LAG” */
-  scope: string
+  /** 覆盖的平面清单；缺省取装配结果（推荐留空，避免与装配结果说两套话） */
+  scope?: string
   /** 明确不覆盖的部分，避免误认为完整配置 */
   outOfScope?: string
 }
 
 /** 统一文件头 */
-export function writeHeader(w: CfgWriter, intent: SwitchIntent, opts: HeaderOptions): void {
+export function writeHeader(w: CfgWriter, intent: SwitchIntent, opts: HeaderOptions = {}): void {
   const missing = collectMissing(intent)
+  const comp = w.composition
   w.add('# ================================================================')
   w.add(`# 设备：${intent.hostname}（型号：${intent.model ?? TODO}）`)
   w.add(`# 厂商：${VENDOR_LABEL[intent.vendor]}　角色：${intent.role} ${ROLE_LABEL[intent.role]}`)
   w.add(`# 网络结构：${STRUCTURE_LABEL[intent.structure]}`)
   w.add(`# 生成：RDesign ${timestamp()}`)
-  w.add(`# 覆盖：${opts.scope}`)
-  if (opts.outOfScope) w.add(`# 不含：${opts.outOfScope}`)
+
+  // 覆盖 / 不含 两行延后求值：它们的真实性只有全文写完才能确定。
+  // “计划输出”和“实际输出”是两件事——段落在没有内容时会整段不落地（如无端口清单就没有端口段），
+  // 若照计划书写，就会出现“覆盖里写了这段、正文里找不到”，比不写更误导。
+  if (opts.scope) {
+    w.add(`# 覆盖：${opts.scope}`)
+  } else if (comp) {
+    w.defer(() => {
+      const emitted = w.emittedPlanes()
+      return `# 覆盖：${emitted.length ? planesLabel(emitted, intent.vendor) : '（无）'}`
+    })
+  }
+
+  if (comp) {
+    w.defer(() => {
+      const emitted = new Set(w.emittedPlanes())
+      const parts: string[] = []
+      for (const s of comp.skipped) parts.push(`${planeLabel(s.id, intent.vendor)}（${s.reason}）`)
+      // 计划了却没落地：本设备没有该段内容（不是装配排除）
+      for (const id of comp.included) {
+        if (!emitted.has(id)) parts.push(`${planeLabel(id, intent.vendor)}（本设备无该段内容）`)
+      }
+      if (opts.outOfScope) parts.push(opts.outOfScope)
+      return parts.length ? `# 不含：${parts.join('；')}` : ''
+    })
+  } else if (opts.outOfScope) {
+    w.add(`# 不含：${opts.outOfScope}`)
+  }
+
+  for (const note of comp?.notes ?? []) w.add(`# 装配说明：${note}`)
   if (missing.length > 0) {
     w.add(`# 待补充：${missing.length} 项（见文件末尾清单）；未提供参数一律标注 ${TODO}，未填充任何臆测默认值`)
   }

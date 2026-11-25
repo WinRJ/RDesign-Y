@@ -14,7 +14,8 @@ import type {
   SnmpConfig,
   VlanDef,
 } from './types'
-import { vlansFor } from './best-practice'
+import { SNMP_TEMPLATE_MISSING, routingEnabled } from './types'
+import { vlansForRoles } from './best-practice'
 
 /** 未提供参数的统一占位符；全文可 grep，刷入前必须清零 */
 export const TODO = '<待补充>'
@@ -45,9 +46,14 @@ export const PRESET = {
  * 三网分离下把 951 配到管理网 ASW 就是规划错误。
  */
 export function defaultVlansFor(
-  intent: Pick<SwitchIntent, 'structure' | 'role' | 'plane' | 'aswKind' | 'collapsed'>,
+  intent: Pick<SwitchIntent, 'structure' | 'role' | 'roles' | 'plane' | 'aswKind' | 'collapsed'>,
 ): VlanDef[] {
-  return vlansFor(intent.structure, intent.role, intent.plane, intent.aswKind, { collapsed: intent.collapsed })
+  // 角色复用取并集：一台设备既做 ASW 又做存储网关时，两边该终结的 VLAN 都要有，
+  // 取主角色一份会把复用角色那半边的 VLAN 静默漏掉。实现只有 vlansForRoles 一处。
+  return vlansForRoles(intent.structure, intent.role, intent.plane, intent.aswKind, {
+    collapsed: intent.collapsed,
+    roles: intent.roles,
+  })
 }
 
 /** 参考模板的三权分立账号（管理员/操作员/审计员）；口令绝不预置 */
@@ -234,12 +240,16 @@ export function collectMissing(intent: SwitchIntent): MissingItem[] {
     out.push({ field: 'ssh.enablePassword', hint: '特权模式口令（enable）' })
   }
 
-  const snmp = intent.snmp ?? {}
-  if (!snmp.authPassword) out.push({ field: 'snmp.authPassword', hint: 'SNMPv3 认证口令' })
-  if (!snmp.privPassword) out.push({ field: 'snmp.privPassword', hint: 'SNMPv3 加密口令' })
-  // contact 只有迈普/锐捷模板带该行
-  if (snmp.version !== 'v2c' && ['maipu', 'ruijie'].includes(intent.vendor) && !snmp.contact) {
-    out.push({ field: 'snmp.contact', hint: 'SNMP 联系人（写进 snmp-server contact）' })
+  // SNMPv3 段被装配层略过的厂商，不再要求 SNMP 口令：
+  // 要求一个根本不会落地的参数，只会让待补充清单变成噪音，掩盖真正的缺项。
+  if (!SNMP_TEMPLATE_MISSING.includes(intent.vendor)) {
+    const snmp = intent.snmp ?? {}
+    if (!snmp.authPassword) out.push({ field: 'snmp.authPassword', hint: 'SNMPv3 认证口令' })
+    if (!snmp.privPassword) out.push({ field: 'snmp.privPassword', hint: 'SNMPv3 加密口令' })
+    // contact 只有迈普/锐捷模板带该行
+    if (snmp.version !== 'v2c' && ['maipu', 'ruijie'].includes(intent.vendor) && !snmp.contact) {
+      out.push({ field: 'snmp.contact', hint: 'SNMP 联系人（写进 snmp-server contact）' })
+    }
   }
 
   if (mlagEnabled(intent)) {
@@ -274,13 +284,15 @@ export function collectMissing(intent: SwitchIntent): MissingItem[] {
   // 报"缺 VLAN 清单"之前要先看该角色在该平面是不是本来就不终结 VLAN：
   // PSW、OSW 按最佳实践 vlansFor 返回空（汇聚只做二层透传 + M-LAG，VLAN 终结在 ASW/ISW），
   // 无条件要求会把它们报成漏填，让人去补一堆本不该存在的 VLAN。
-  const expectedVlans = vlansFor(intent.structure, intent.role, intent.plane, intent.aswKind, {
-    collapsed: intent.collapsed,
-  })
+  // 角色复用时不看单角色：并集为空才说明这台设备本来就不终结 VLAN
+  const expectedVlans = defaultVlansFor(intent)
   if (expectedVlans.length > 0 && !intent.vlans?.length) {
     out.push({ field: 'vlans', hint: 'VLAN 清单' })
   }
-  if (!intent.loopback?.ip) out.push({ field: 'loopback.ip', hint: 'LoopBack0 路由 ID 地址' })
+  // loopback 只作路由 ID 用；路由平面被裁掉的设备（如纯二层带外接入）不该被点名要地址
+  if (routingEnabled(intent) && !intent.loopback?.ip) {
+    out.push({ field: 'loopback.ip', hint: 'LoopBack0 路由 ID 地址' })
+  }
 
   for (const [i, vlan] of (intent.vlans ?? []).entries()) {
     const gateway = vlan.gatewayEnabled === true || (vlan.gatewayEnabled !== false && Boolean(vlan.ip || vlan.vrrpVirtualIp))

@@ -6,15 +6,15 @@
 import { load as yamlLoad, dump as yamlDump } from 'js-yaml'
 import {
   ASW_KINDS,
+  CONFIG_PLANE_IDS,
   NET_PLANES,
-  type NetPlane,
   NETWORK_STRUCTURES,
   SUPPORTED_VENDORS,
   SWITCH_ROLES,
   type SwitchIntent,
   type VendorId,
 } from './types'
-import { isSlotValid, unexpectedVlans } from './best-practice'
+import { defaultPlaneOfRole, isSlotValid, unexpectedVlans } from './best-practice'
 import { parseHostname } from './naming'
 import type { ValidationIssue } from '../yaml'
 
@@ -26,13 +26,6 @@ import type { ValidationIssue } from '../yaml'
  * 结果不写回意图：生成器仍拿原意图，缺的平面照旧体现在输出里——
  * 写回等于替用户决定了没填的规划参数。
  */
-function defaultPlaneOf(structure: SwitchIntent['structure'], role: SwitchIntent['role']): NetPlane {
-  if (role === 'ISW' || role === 'CSW') return 'biz-outer'
-  if (role === 'OGSW' || role === 'OSW' || role === 'OASW') return 'oob'
-  if (structure === 'triple-separated' && (role === 'PSW' || role === 'ASW')) return 'mgmt'
-  return 'mgmt'
-}
-
 export function parseSwitchIntent(text: string): { intent?: SwitchIntent; issues: ValidationIssue[] } {
   const issues: ValidationIssue[] = []
   let raw: unknown
@@ -81,6 +74,40 @@ export function parseSwitchIntent(text: string): { intent?: SwitchIntent; issues
   }
   if (it.collapsed !== undefined && typeof it.collapsed !== 'boolean') {
     issues.push({ level: 'error', message: 'collapsed 必须是布尔值（ASW 与 ISW 是否复用于同一台设备）' })
+  }
+  // 角色复用：列出的每个角色都必须可识别，且不能与主角色重复（重复写等于没写，容易掩盖漏项）
+  if (it.roles !== undefined) {
+    if (!Array.isArray(it.roles)) {
+      issues.push({ level: 'error', message: 'roles 必须是数组（角色复用时列出额外角色，主角色仍写 role）' })
+    } else {
+      const seen = new Set<string>()
+      it.roles.forEach((r, i) => {
+        if (!SWITCH_ROLES.includes(r)) {
+          issues.push({ level: 'error', message: `roles[${i}] 必须是以下之一：${SWITCH_ROLES.join(' / ')}` })
+        } else if (r === it.role) {
+          issues.push({ level: 'error', message: `roles[${i}] 与 role 重复（${r}）；主角色只写 role 一处` })
+        } else if (seen.has(r)) {
+          issues.push({ level: 'error', message: `roles 里 ${r} 重复出现` })
+        } else {
+          seen.add(r)
+        }
+      })
+    }
+  }
+  // 平面清单：给的是“要哪几段”，写错名字会静默不输出该段，因此必须挡住
+  if (it.planes !== undefined) {
+    if (!Array.isArray(it.planes)) {
+      issues.push({ level: 'error', message: `planes 必须是数组（可选：${CONFIG_PLANE_IDS.join(' / ')}）` })
+    } else {
+      it.planes.forEach((p, i) => {
+        if (!CONFIG_PLANE_IDS.includes(p)) {
+          issues.push({
+            level: 'error',
+            message: `planes[${i}] 为 ${String(p)}，不是已知平面，可选：${CONFIG_PLANE_IDS.join(' / ')}`,
+          })
+        }
+      })
+    }
   }
   if (it.ports !== undefined && typeof it.ports !== 'object') {
     issues.push({ level: 'error', message: 'ports 必须是对象（bundles / l3Links）' })
@@ -141,7 +168,7 @@ export function parseSwitchIntent(text: string): { intent?: SwitchIntent; issues
     }
   }
 
-  if (!isSlotValid(it.structure, it.role, it.plane ?? defaultPlaneOf(it.structure, it.role), it.aswKind)) {
+  if (!isSlotValid(it.structure, it.role, it.plane ?? defaultPlaneOfRole(it.structure, it.role), it.aswKind)) {
     issues.push({
       level: 'warn',
       message: `该“结构 + 角色 + 平面 + 用途”组合在最佳实践中不存在，请核对 structure/plane/aswKind`,
@@ -152,7 +179,7 @@ export function parseSwitchIntent(text: string): { intent?: SwitchIntent; issues
     const extra = unexpectedVlans(
       it.structure,
       it.role,
-      it.plane ?? defaultPlaneOf(it.structure, it.role),
+      it.plane ?? defaultPlaneOfRole(it.structure, it.role),
       it.aswKind,
       it.vlans,
       { collapsed: it.collapsed },
@@ -200,6 +227,12 @@ role: ASW                   # CSW | PSW | ISW | ASW | OGSW | OSW | OASW | SSW
 structure: triple-fused     # triple-fused 三网融合 | triple-separated 三网分离 | dual-separated 两网分离
 plane: mgmt                 # mgmt | biz-inner | storage | biz-outer | oob（分离结构下区分同名的三套 ASW/PSW）
 aswKind: compute            # compute 计算节点 | stor-mgmt 块存储业务 | stor-service 块存储内部（仅 ASW）
+# 角色复用：一台设备同时承担多个角色时列出额外角色，主角色仍写 role。
+# VLAN 集合按各角色并集推导；不写就是单角色。
+# roles: [ISW]
+# 平面清单：默认按“角色 + 已录数据”自动组合（M-LAG 未成对、未规划路由、无网关 VLAN 的段落不会输出）。
+# 只想要其中几段时显式列出；依赖段会自动补回并在文件头写明。
+# planes: [mgmt, aaa, vlan, l2guard, ports]
 # collapsed: true          # 仅 role: ISW 且与 ASW 复用同一台设备时置 true；只有此时 ISW 才终结 VLAN 92
 # vlans 省略时按“结构 + 角色 + 平面 + 用途”从最佳实践推导；显式给出则以此为准
 # vlans 的 cidr 同时用于 BGP 的 network 宣告，建议填全

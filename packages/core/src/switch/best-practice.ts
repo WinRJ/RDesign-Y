@@ -389,6 +389,51 @@ export function vlanSpec(id: number): VlanSpec | undefined {
 }
 
 /**
+ * 角色在给定结构下默认所属的平面。
+ *
+ * 只用于两件事：校验「结构 + 角色 + 平面 + 用途」组合是否成立、以及角色复用时给额外角色
+ * 定位它自己的平面。**不写回意图**——写回等于替规划方决定了没填的参数。
+ */
+export function defaultPlaneOfRole(structure: NetworkStructure, role: SwitchRole): NetPlane {
+  if (role === 'ISW' || role === 'CSW') return 'biz-outer'
+  if (role === 'OGSW' || role === 'OSW' || role === 'OASW') return 'oob'
+  // 三网分离下 PSW/ASW 会按平面拆成多组，未显式指定时归管理平面这一组；其余角色同样归管理平面
+  if (structure === 'triple-separated' && (role === 'PSW' || role === 'ASW')) return 'mgmt'
+  return 'mgmt'
+}
+
+/**
+ * 角色复用时的 VLAN 并集：单角色与多角色走同一套归属规则，取并集后按 VLAN ID 排序。
+ *
+ * 为什么额外角色要用各自的默认平面，而不是沿用主角色的平面：VLAN 归属规则的键里含平面，
+ * ISW 的规则挂在 `biz-outer` 上。一台 ASW（`mgmt`）复用了 ISW 角色时，若仍拿 `mgmt` 去查 ISW 的规则，
+ * 命中为空——并集看起来生效了，实际一个 VLAN 都没并进来。
+ *
+ * 为什么要有这一层而不是让调用方各写一遍循环：归属规则一旦有两处实现，迟早一边改了另一边没改，
+ * 表现是“生成器按并集出 VLAN、缺项清单按单角色判断”，两边都自洽但结论互相矛盾。
+ */
+export function vlansForRoles(
+  structure: NetworkStructure,
+  role: SwitchRole,
+  plane: NetPlane | undefined,
+  aswKind: AswKind | undefined,
+  opts?: { collapsed?: boolean; roles?: SwitchRole[] },
+): VlanDef[] {
+  const roles = [role, ...(opts?.roles ?? [])]
+  const seen = new Set<number>()
+  const out: VlanDef[] = []
+  for (const r of roles) {
+    const planeOfThisRole = r === role ? plane : defaultPlaneOfRole(structure, r)
+    for (const vlan of vlansFor(structure, r, planeOfThisRole, aswKind, { collapsed: opts?.collapsed })) {
+      if (seen.has(vlan.id)) continue
+      seen.add(vlan.id)
+      out.push(vlan)
+    }
+  }
+  return out.sort((a, b) => a.id - b.id)
+}
+
+/**
  * 校验意图中的 VLAN 清单是否属于该设备。
  * 返回“不该出现”的 VLAN，供 CLI 以警告形式提示；不自动删除（删了会掩盖规划错误）。
  */
@@ -398,9 +443,9 @@ export function unexpectedVlans(
   plane: NetPlane | undefined,
   aswKind: AswKind | undefined,
   vlans: VlanDef[],
-  opts?: { collapsed?: boolean },
+  opts?: { collapsed?: boolean; roles?: SwitchRole[] },
 ): VlanDef[] {
-  const allowed = new Set(vlansFor(structure, role, plane, aswKind, opts).map((v) => v.id))
+  const allowed = new Set(vlansForRoles(structure, role, plane, aswKind, opts).map((v) => v.id))
   return vlans.filter((v) => vlanSpec(v.id) !== undefined && !allowed.has(v.id))
 }
 
@@ -414,9 +459,9 @@ export function vlanScopeHint(
   plane: NetPlane | undefined,
   aswKind: AswKind | undefined,
   providedVlans: VlanDef[],
-  opts?: { collapsed?: boolean },
+  opts?: { collapsed?: boolean; roles?: SwitchRole[] },
 ): string[] {
-  const expected = vlansFor(structure, role, plane, aswKind, opts)
+  const expected = vlansForRoles(structure, role, plane, aswKind, opts)
   const lines: string[] = []
   if (expected.length === 0) {
     lines.push('按最佳实践归属规则，该角色在此结构下不终结业务 VLAN（如 PSW 只做二层透传）')

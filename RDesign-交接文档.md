@@ -310,6 +310,8 @@ U 位重叠 2026-11-25 起由 warn 改判 error（RJ 裁定）：理线架、盲
   - 支持复制、下载单台、下载全部。
 - **设备级默认配置**：填写单台设备意图 YAML，生成管理、AAA、SSH、SNMP、VLAN、二层防护、M-LAG、端口与路由配置；
   已支持华为、H3C、迈普、锐捷、中兴，Web 与 CLI 使用同一条 core 代码路径。
+  段落按**平面装配**输出：不涉及的段落整段不落地（不再用「本段跳过」占位），头部「覆盖 / 不含」按实际
+  输出生成；意图里可用 `roles` 让一台设备复用多个角色、用 `planes` 显式挑段（§6.12）。
 - **批量规划生成**（`apps/web/src/sections/SwitchBatchPanel.tsx`）：按设备组输入厂商、角色、型号、数量和 IPv4 地址池，
   自动展开每台意图并生成五厂商配置。支持编辑 AS、M-LAG 域号、OSPF VLAN、多个业务 VLAN、物理端口与聚合口；
   每两台自动配对，奇数最后一台独立。结果按设备分台查看和下载，校验失败时不生成正式产物。
@@ -720,6 +722,214 @@ npm run cli -- envcheck facts.json --project examples/sample.yaml -o 环境检�
 
 ---
 
+### 6.12 配置平面的装配与角色复用
+
+代码入口：`packages/core/src/switch/config-planes.ts`（目录与组合）、`writer.ts`（按清单裁剪输出）。
+`types.ts` 只放**词汇**（`ConfigPlaneId`、`CONFIG_PLANE_IDS`、`CONFIG_PLANE_LABEL`、`routingEnabled`），
+不放装配规则。分开的理由很实际：Web、CLI、测试都要引词汇，不该为了取一个平面名把整套规则也拖进去；
+反过来规则只有一处，改裁剪策略不必翻五个生成器。
+
+**为什么要有这一层**：段落以前是生成器里写死的顺序，五厂商各写一遍只换标题，每台设备都输出全部段落，
+用「本段跳过」的注释给不适用的段占位；角色只影响 VLAN 集合，不影响段落有无。角色一复用
+（一台设备既做 ASW 又兼存储网关），就没有地方表达「两套平面叠在一起」，只能改生成器。
+
+#### 6.12.1 一次生成的装配链路
+
+| 步 | 动作 | 漏了会怎样 |
+|---|---|---|
+| 1 | `parseSwitchIntent` 校验 `roles` / `planes` | 平面名写错不会报错，而是**静默少出一段**——所以这里一律判 error |
+| 2 | `composePlanes(intent)` → `PlaneComposition { included, skipped, notes }` | 清单自相矛盾（只要 `ports` 没有 `vlan`）→ 由依赖闭包补回 |
+| 3 | `new CfgWriter(composition)` | 不传 composition 时全段照常输出（测试与临时拼接场景，保持旧行为） |
+| 4 | `writeHeader` 用 `defer` 挂「覆盖 / 不含」两行 | 头部按计划写，出现「覆盖里有、正文没有」（§6.12.6） |
+| 5 | 各段 `w.section('<标题>')` 由**标题反查平面**，未列入则 `suppressed = true` | 标题改字没登记 → 该段退化成「永远输出」，裁剪对它静默失效（由测试拦住） |
+| 6 | 收尾先 `w.endPlanes()` 再 `writeFooter` | 文件尾待补充清单可能被整段吞掉（§6.12.7） |
+| 7 | `toString()` 时才求值 defer 行 | 「覆盖」永远是空或旧值 |
+
+两个容易忽略的实现细节：
+
+- **裁剪不动缩进**。`suppressed` 期间 `add / blank / comment / open / enter / leave` 照常推进
+  `depth` 与 `stack`，只是不落地（`emit()` 一处判断）。否则一段被裁之后，后面所有段落的缩进全错，
+  而错缩进在 VRP/Comware 里就是配到上一级视图里去。
+- **认不出的段标题按「始终输出」处理**，不抛错。理由：测试与临时拼接时 `CfgWriter` 不带
+  composition，硬抛会把这些用法一起打死；真正的兜底放在测试里（§6.12.9）。
+
+#### 6.12.2 十一个平面（目录顺序即输出顺序）
+
+| 平面 `id` | 段标题 | 依赖 | 何时输出 |
+|---|---|---|---|
+| `mgmt` | 管理平面 | — | 恒输出 |
+| `aaa` | AAA 与 SSH | — | 恒输出 |
+| `service` | 系统服务 | — | 恒输出 |
+| `snmp` | SNMPv3 | — | 恒输出，**但 h3c / zte 不输出**（参考模板无该段，只出空壳不如不出） |
+| `vlan` | VLAN 平面 | — | 恒输出 |
+| `l2guard` | 二层防护 | — | 恒输出 |
+| `mlag` | M-LAG（中兴段名 `MC-LAG`） | `l2guard` | `mlagEnabled`：显式 enabled，或有心跳/peer-link 参数 |
+| `ports` | 端口平面 | `vlan` | 恒输出（无端口内容时整段不落地） |
+| `routing` | 路由平面 | — | 意图里 `ospf.enabled` 或 `bgp.enabled` |
+| `gateway` | VLAN-IF 业务网关（中兴 `VLAN-IF Anycast 业务网关`） | `vlan` | `planGateways` 有结果：存在承担网关的 VLAN |
+| `unused` | 未使用端口（默认 shutdown） | — | 恒输出（型号面板未知时整段不落地） |
+
+改目录顺序会让五份 golden 快照全变，属于「改了就一定要逐份读 diff」的改动。
+厂商差异只有两处，都靠 `vendorTitle` / `vendorLabel` 表达，翻译层代码里不出现 `if (vendor === 'zte')`。
+
+#### 6.12.3 组合优先级与推断依据
+
+**优先级：意图 `planes` 显式指定 > 按已录数据推断。** 推断只认数据，不按角色名猜能力——
+`routing` 段有无看 `ospf/bgp` 是否 enabled，不看它是 ASW 还是 OASW。猜错的代价是**少配一段却不报错**，
+这比多配一段难发现得多。
+
+| 平面 | 推断用的判据 | 判据的实现 | 裁掉时写进「不含」的原因 |
+|---|---|---|---|
+| `mgmt` `aaa` `service` `vlan` `l2guard` `ports` `unused` | 与角色无关，一律输出 | `BASE_PLANES` 常量 | —（`ports` / `unused` 可能因无内容不落地，见 6.12.6） |
+| `snmp` | 厂商不在 `SNMP_TEMPLATE_MISSING` | `types.ts` | 该厂商参考模板未提供 SNMPv3 段，不输出空壳段落 |
+| `mlag` | `mlagEnabled(intent)` | `presets.ts` | 未成对、也未显式启用 M-LAG |
+| `routing` | `routingEnabled(intent)` | `types.ts`（见下） | 未规划 OSPF / BGP |
+| `gateway` | `planGateways(intent).length > 0` | `gateway.ts` | 本机没有需要终结网关的 VLAN |
+| 任意 | 意图 `planes` 未列出 | `config-planes.ts` | 意图 planes 显式排除 |
+
+两个判据特意**复用既有唯一实现**，没有新写条件：`mlagEnabled` 原本就决定 M-LAG 段内容渲染与否，
+`planGateways` 原本就决定网关段内容。装配层另写一套「要不要 M-LAG」的条件，迟早与生成器对不上
+——表现为「段落输出了、里面全是空」。
+
+`routingEnabled` 放在 `types.ts` 而不是 `config-planes.ts`，是因为两处要用同一个判据：
+装配层判路由段输出、缺项清单判 `loopback.ip` 是否必填。各写一遍就会出现「路由段没输出、清单却要地址」。
+
+#### 6.12.4 依赖闭包
+
+| 被补回的段 | 因为它依赖 | 不补会怎样 |
+|---|---|---|
+| `vlan` | `ports` / `gateway` | trunk 允许列表与 VLAN-IF 引用的 VLAN 不存在，配置自相矛盾 |
+| `l2guard` | `mlag` | V-STP 桥 MAC 在二层防护段，缺了 M-LAG 起不来 |
+
+补回是在 `while (changed)` 里反复遍历到稳定，不是一次遍历——依赖可能有链（`A→B→C`），
+一次遍历的结果取决于目录顺序，顺序一改结论就变。补回时会从 `skipped` 里摘掉该项，并向
+`notes` 追加一句写入文件头，例如只写 `planes: [ports]` 时头部出现：
+
+```
+# 装配说明：端口平面依赖VLAN 平面，已自动补回VLAN 平面
+```
+
+这句话必须写出来。用户只选了一段却看到两段，如果不解释，下次他会以为 `planes` 不可靠。
+
+#### 6.12.5 角色复用（`roles`）
+
+`role` 仍是**主角色**：决定文件名、头部角色标注、M-LAG 配对判据（靠名字 `<前缀>.<序号>` 成对）。
+`roles` 列**额外**角色，VLAN 集合取并集。实测（示例意图，三网融合 ASW 主角色）：
+
+| 意图 | VLAN 集合 |
+|---|---|
+| `role: ASW` | 89 / 91 / 92 / 951 |
+| `role: ASW` + `roles: [ISW]` | 89 / 91 / 92 / 99 / 100 / 905 / 909 / 951（92 去重） |
+
+**一个必须避开的陷阱**：额外角色要用**自己的默认平面**去查归属规则（`defaultPlaneOfRole`），
+不能沿用主角色的 `plane`。VLAN 归属规则的键里含平面，ISW 的规则挂在 `biz-outer` 上；
+一台 ASW（`mgmt`）复用 ISW 时若仍拿 `mgmt` 去查 ISW 规则，命中为空——**并集看起来生效了，
+实际一个 VLAN 都没并进来**，而且不报错。
+
+**并集只有一处实现** `best-practice.vlansForRoles`，三个调用点共用：
+
+| 调用点 | 用途 | 各写一遍的后果 |
+|---|---|---|
+| `presets.defaultVlansFor` | 生成器取 VLAN 集合 | 生成器按并集出 VLAN、缺项清单按单角色判断，两边都自洽但结论矛盾 |
+| `collectMissing` | 判断这台设备要不要交 VLAN 清单 | 同上 |
+| `unexpectedVlans` / `vlanScopeHint` | 校验「多出来的 VLAN」并给提示 | 复用场景下把合法 VLAN 报成多余 |
+
+`defaultPlaneOfRole` 也上提到了 `best-practice.ts`（原先私有在 `intent-yaml.ts`），
+因为它现在被三处用：意图校验的结构—角色—平面组合判定、角色复用的平面定位、以及原先的默认平面。
+
+意图字段与校验（`intent-yaml.ts`）：
+
+| 字段 | 类型 | 校验规则 | 违规级别 |
+|---|---|---|---|
+| `roles` | `SwitchRole[]` | 必须是数组；每个角色在 `SWITCH_ROLES` 内；不得与 `role` 重复；`roles` 内不得重复 | error |
+| `planes` | `ConfigPlaneId[]` | 必须是数组；每项在 `CONFIG_PLANE_IDS` 内 | error |
+
+`roles` 与 `role` 重复为什么也算错：重复写等于没写，但会让「这台机器到底复用了几个角色」看不出来，
+容易掩盖真正漏掉的那一个。`planes` 写错名为什么算错而不是忽略：忽略的表现是该段整段消失，
+而配置少一段不会报错——**只有生成时不静默，才能指望人工发现**。
+
+（`composePlanes` 内部对未知平面还有一层「忽略并记 notes」的兜底，那是给直接调 core 的代码用的；
+走 YAML 的路径在解析阶段就被 error 挡住了。）
+
+#### 6.12.6 文件头：「覆盖」必须说真话
+
+「覆盖」与「不含」两行是**延后求值**的（`CfgWriter.defer` 把函数塞进缓冲，`toString()` 时才调），
+按**全文实际出现的段落**生成，不是按计划清单。原因是「计划输出」与「实际输出」是两件事：
+
+- 设备没有型号面板/端口清单 → 端口段整段不落地；
+- 型号面板未知 → 未使用端口段整段不落地；
+- 这些情况装配层是「已列入」的，生成器却没有内容可写。
+
+头部照计划书写，就会出现「覆盖里写了这段、正文里找不到」，比不写更误导——读者会以为配置被截断了。
+实测输出（华为示例意图）：
+
+```
+# 覆盖：管理平面 / AAA 与 SSH / 系统服务 / SNMPv3 / VLAN 平面 / 二层防护 / M-LAG / 端口平面 / 路由平面
+# 不含：VLAN-IF 网关（本机没有需要终结网关的 VLAN）；未使用端口（本设备无该段内容）；NQA/BFD、IPv6 路由
+```
+
+「不含」里区分**两种缺席**，这是判断「要不要补」的关键：
+
+| 类型 | 文案 | 读者的动作 |
+|---|---|---|
+| 装配裁掉的 | `（未规划 OSPF / BGP）` 这类具体原因 | 要这段就补数据或显式写 `planes` |
+| 计划了但本机无内容 | `（本设备无该段内容）` | 检查型号面板/端口清单是不是缺了，**不是**装配问题 |
+
+`outOfScope`（如 `NQA/BFD、IPv6 路由`）也拼在同一行尾部，保持「一屏看完本文件不含什么」。
+
+#### 6.12.7 三个必须避开的坑
+
+**坑 1：裁剪状态粘性 + 空段辅助函数提前 return → 文件尾被吞。**
+抑制状态是「持续到下一个 `section`」的；而各段辅助函数在没有内容时会**提前 return、连 `section`
+都不调用**。若最后被抑制的段落之后恰好全是这种空段，状态就没人解封，文件尾的 return/save 与
+**待补充清单会被整段吞掉**——那是最危险的一种「看起来完整」：配置看着齐全，缺项清单消失了。
+修法：生成器收尾前必须 `w.endPlanes()`。测试第 14 条专门守这个（断言待补充清单必须在）。
+
+**坑 2：头部说计划、正文说实际。** 见 6.12.6，改为延后求值。
+
+**坑 3：头部用完整段名。** 最初「不含」里写「未使用端口（默认 shutdown）」，
+括号套括号，读起来像故障。改用 `CONFIG_PLANE_LABEL` 的短名，只有厂商有专门叫法时才用厂商名
+（中兴的 `MC-LAG`）——因为那段配置在设备上就叫这个名字，写 `M-LAG` 反而对不上。
+
+#### 6.12.8 缺项清单的连带修正
+
+段落被裁掉之后，缺项清单不能再要该段的参数，否则「正文说不需要、清单说缺」自相矛盾：
+
+| 修正 | 原因 |
+|---|---|
+| h3c / zte 不再要求 `snmp.authPassword` / `privPassword` / `contact` | 这两家没有可落地的 SNMPv3 段，要求一个不会出现在配置里的口令只会让清单变噪音 |
+| 未规划路由时不再要求 `loopback.ip` | loopback 只作路由 ID 用；路由平面被裁掉的设备（如纯二层带外接入）不该被点名要地址 |
+
+`collectMissing` 里判断「要不要交 VLAN 清单」也改为看**并集**（`defaultVlansFor`），
+而不是单角色——这和 6.12.5 是同一条纪律的另一面。
+
+#### 6.12.9 测试兜底（`packages/core/test/config-planes.test.ts`，20 项）
+
+| 组 | 条数 | 守什么 |
+|---|---|---|
+| 目录一致性 | 4 | 目录顺序与 `CONFIG_PLANE_IDS` 一致；每个平面能按厂商取到段标题且标题可反查；同厂商内段标题不重复（重复会让裁剪作用到错误的段）；**读五个生成器源码抽 `w.section('...')` 标题逐条比对目录** |
+| 裁剪与头部 | 6 | 未成对/未规划/无网关 VLAN 的三段不输出；启用路由或 M-LAG 后纳入（且 M-LAG 会保住 `l2guard`）；显式排除与数据推断排除在「不含」里可区分；被裁段整段不出现；「覆盖」与实际段落严格一致 |
+| 一致性与回归 | 3 | h3c/zte 不出 SNMP 空壳且原因写进「不含」；**裁剪不影响文件尾**（待补充清单必须在）；路由平面被裁时不要求 `loopback` |
+| `roles` / `planes` | 7 | 并集正确（ASW+ISW 两侧 VLAN 都在）；额外角色按各自默认平面查规则（ASW 复用 ISW 能拿到 909）；只选 `ports` 时 `vlan` 被补回并写明；显式清单里写错名被忽略并提示；`planes` 写错名报 error；`roles` 与 `role` 重复报 error；合法 `roles`/`planes` 能读回并生效 |
+
+第 4 条是全套里唯一的**制度性兜底**：直接读生成器源码文本抽 `w.section('...')` 的标题。
+新增段落忘了登记平面目录时，该段会退化成「永远无条件输出」——裁剪对它静默失效，而且没有任何报错。
+靠人记住「加段落要登记」不可靠，靠测试比对源码才可靠。
+
+#### 6.12.10 未做
+
+- **装配只管「段的有无」，不管「段内内容」**。同一平面在五家的相对位置由生成器调用顺序决定，
+  与目录顺序不完全一致（华为的 `unused` 排在 `routing` 之前）。目录顺序只用于**头部清单**与
+  `included` 的排序；要让正文顺序也统一，得改五个生成器的调用顺序并重刷全部快照。
+- **项目模型 `Device` 没有角色复用字段**，`roles` 目前只能写在意图文件里；Web 表单未暴露
+  `roles` / `planes`（表单走的是 `Device → derive → 意图` 这条链，加字段要先改模型）。
+- **地址侧仍未打通**：`Device` 没有 loopback、M-LAG 成员机 VLAN-IF 实地址、OSPF 互联地址的承载字段，
+  `derive` 只能从 `Project.networks` 取到网关那一路。这三项在真实规划里是人工排好的固定值，
+  按池顺序自动分配必然与甲方原表错位（错位的 loopback 会改 BGP router-id 与 iBGP 邻居）。
+  所以「IP 规划 + 角色 + 连线 → 完整配置」这条链，目前还差地址这一段。
+
+---
+
 ## 7. UI / UX 设计规范
 
 ### 7.1 整体风格
@@ -931,6 +1141,7 @@ rdesign envcheck <采集.json> [--project 项目.yaml] [-o 报告.md]     # v2 �
 | 工作区（2026-11-24 LLD Word 版） | `renderers/lld-docx.ts`（子路径 `@rdesign/core/lld-docx`）：说明 + 八张数据表，按估算宽度自动 A3 横向（`needsWidePaper`，不再按列数判），表头跨页重复，缺值底色；说明页文字抽成 `buildNotesBlocks` 供 xlsx/docx 共用；`rdesign lld -o X.docx` 或 `--docx` |
 | `400a2be` / `db9cc52` | 接线表口径三次收敛后定稿：**撤掉 VLAN 列**（VLAN 写在平面表头，一条 bond 承载两三个）→ 中途试过「所属平面」列也撤掉（trunk 跨平面透传，标任一平面都错）→ 只留施工四件事：连线关系 / 线缆类型 / 长度 / 两端标签。新增线缆目录 `cables.ts`（介质→可采购全称、规格长度向上取档、速率与距离上限）、`Link.lengthM` 实测长度与「规格长度」两段口径、辅材汇总 `buildCableBom` 独立成表并与接线表根数对账；Web 链路编辑补长度与介质候选，CSV/MD/Excel 导出同步改为两张接线表 + 辅材汇总（§5.4、§5.5、§6.3、§6.9） |
 | 工作区（2026-11-25 v2 环境检查） | 新增 v2 域：bash 采集脚本 `scripts/collect/collect-env.sh`（只读、命令缺失降级、不依赖 jq/python）+ `core/src/env/`（契约解析 / 15 条规则 / Markdown 报告 / 台账取数）+ `rdesign envcheck`；契约约定「字段缺失 = 未采集，不等于通过」，结论顺序 blocked > incomplete > warning > ok；采集侧 `to_gib` 防 `set -u` 算术退出、`df` 严格列数 + 契约侧挂载点形状校验双重防串位、空数组用 `${arr[@]+...}` 兼容 bash 4.2；测试 39 项（§6.11） |
+| 工作区（2026-11-25 配置平面装配） | 段落从「生成器写死顺序、全量输出、不适用就注释占位」改为**按平面装配**：新增 `switch/config-planes.ts`（11 个平面的目录 + `composePlanes` 组合 + 依赖闭包）与 `CfgWriter.composition / defer / endPlanes`；意图新增 `roles`（角色复用取 VLAN 并集，唯一实现 `best-practice.vlansForRoles`，额外角色用 `defaultPlaneOfRole` 定位自己的平面）与 `planes`（显式指定，写错名判 error）；文件头「覆盖 / 不含」改延后求值并按实际输出生成，「不含」区分「装配裁掉」与「本机无内容」两类缺席；h3c/zte 不再输出 SNMPv3 空壳段、也不再要求 SNMP 口令，未规划路由时不再要求 `loopback.ip`；测试新增 `config-planes.test.ts` 20 项（含读五个生成器源码比对段标题的制度性兜底）+ `switch-defaults.test.ts` 2 项（§6.12） |
 
 ---
 
@@ -979,6 +1190,16 @@ rdesign envcheck <采集.json> [--project 项目.yaml] [-o 报告.md]     # v2 �
     大页、根分区、网卡数量/连通/聚合、时间同步、安全基线记录），**不含** Windows、交换机与防火墙的采集，
     也没有 Excel 版报告与检查项模板自定义。阈值可覆盖但未按客户分档——不同客户的基线要求相反
     （SELinux 有的要求 enforcing、有的要求关闭），所以安全项只记录不判定，结论仍需人工按客户基线核对。
+14. **平面装配只管「段的有无」，不管「段内内容」**：`planes` 能裁掉整段，但段里写什么仍由生成器与意图决定；
+    同一平面在五家的相对位置由生成器调用顺序决定，与目录顺序不完全一致（华为的「未使用端口」排在
+    「路由平面」之前）。`roles` 也一样——它只改 VLAN 集合与头部标注，不改端口/路由的规划判据。
+    另外 `roles` / `planes` 目前**只能写在意图文件里**：`Device` 模型没有对应字段，Web 表单也没有入口
+    （§6.12.10）。所以「一台设备复用两个角色」在批量规划通道里仍要按两台分别写意图再人工合并，
+    或者在意图里手写 `roles`。
+15. **配置生成的地址侧仍是人工的**：`loopback`、M-LAG 对里各台的 VLAN-IF 实地址、OSPF 互联地址
+    三项没有模型承载字段，`derive` 只能从 `Project.networks` 取到网关那一路（§6.10、§6.12.10）。
+    这三项按池顺序自动分配会与甲方原表错位（错位的 loopback 会改 BGP router-id 与 iBGP 邻居），
+    因此宁可报缺。**代价是「IP 规划 + 角色 + 连线 → 完整配置」这条链目前跑不通全自动**。
 
 ---
 
@@ -1117,6 +1338,7 @@ rdesign envcheck <采集.json> [--project 项目.yaml] [-o 报告.md]     # v2 �
 | 五厂商配置全文快照（改生成器后必读 diff） | `packages/core/test/golden-switch/*.cfg` |
 | 交换机命名规范与解析 | `packages/core/src/switch/naming.ts` |
 | 端口平面与路由平面（该生成什么） | `packages/core/src/switch/plan.ts` |
+| 配置平面目录与装配规则（输出哪几段） | `packages/core/src/switch/config-planes.ts` |
 | v2 环境检查规则与阈值 | `packages/core/src/env/rules.ts` |
 | v2 采集契约（字段名 / 类型） | `packages/core/src/env/types.ts` |
 | v2 采集脚本（跑在客户机上，只读） | `scripts/collect/collect-env.sh` |

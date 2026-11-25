@@ -8,9 +8,10 @@
 //  · M-LAG 用 m-lag system-mac / system-number / peer-link，聚合口为 Bridge-Aggregation
 //  · 参考模板未提供 SNMPv3 段，故本生成器不输出未经验证的 SNMP 语法
 
-import { PRESET, TODO, mlagEnabled, privilegeOfRole } from '../presets'
-import { vlanScopeHint, vlansFor } from '../best-practice'
+import { PRESET, defaultVlansFor, TODO, mlagEnabled, privilegeOfRole } from '../presets'
+import { vlanScopeHint } from '../best-practice'
 import { CfgWriter, SEP, noteReferenceVlans, orTodo, prefixToMask, writeFooter, writeHeader } from '../writer'
+import { composePlanes } from '../config-planes'
 import { interfaceToward, panelBasis, planBgp, planBundles, planL3Links, planOspf, planUnusedPorts, prefixToWildcard } from '../plan'
 import { planGateways } from '../gateway'
 import type { LocalUser, MgmtConfig, SwitchIntent } from '../types'
@@ -21,15 +22,14 @@ function h3cRole(u: LocalUser): string {
 }
 
 export function generateH3cDefaults(intent: SwitchIntent): string {
-  const w = new CfgWriter()
+  const w = new CfgWriter(composePlanes(intent))
   const mgmt: MgmtConfig = intent.mgmt ?? {}
   const vrf = mgmt.vrf ?? PRESET.mgmtVrf
   const mlag = mlagEnabled(intent)
   const MLAG_VRF = intent.mlag?.keepAliveVrf ?? 'Mlag-KeepAliveLink'
 
   writeHeader(w, intent, {
-    scope: '管理平面 / AAA 与 SSH / 系统服务 / VLAN 平面 / 二层防护 / M-LAG / 端口平面 / 路由平面',
-    outOfScope: 'SNMPv3（模板未提供，需按项目规范补充）、NQA/BFD、IPv6 路由',
+    outOfScope: 'NQA/BFD、IPv6 路由',
   })
 
   w.blank()
@@ -161,12 +161,13 @@ export function generateH3cDefaults(intent: SwitchIntent): string {
 
   for (const line of vlanScopeHint(intent.structure, intent.role, intent.plane, intent.aswKind, intent.vlans ?? [], {
     collapsed: intent.collapsed,
+    roles: intent.roles,
   })) {
     w.comment(line)
   }
   const vlans = [...(intent.vlans ?? [])].sort((a, b) => a.id - b.id)
   if (vlans.length === 0) {
-    if (vlansFor(intent.structure, intent.role, intent.plane, intent.aswKind, { collapsed: intent.collapsed }).length > 0) {
+    if (defaultVlansFor(intent).length > 0) {
       w.comment(`VLAN 清单未提供：${TODO}`)
     }
   } else {
@@ -247,6 +248,8 @@ export function generateH3cDefaults(intent: SwitchIntent): string {
   w.blank()
   w.add('return')
   w.comment('核对无误后保存：save force')
+
+  w.endPlanes()
 
   writeFooter(w, intent)
   return w.toString()
