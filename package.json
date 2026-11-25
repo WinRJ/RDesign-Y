@@ -1,0 +1,22 @@
+{
+  "name": "rdesign",
+  "private": true,
+  "version": "0.1.0",
+  "description": "RDesign — 云平台交付规划系统（单一规划模型 → 拓扑图/上架图/连线表/配置脚本/LLD/环境检查）",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @rdesign/web",
+    "build": "npm run build -w @rdesign/web",
+    "cli": "npm run rdesign -w @rdesign/cli --",
+    "test": "npm test -w @rdesign/core && npm test -w @rdesign/web",
+    "test:cases": "tsx scripts/test-cases.ts",
+    "check": "npm run build -w @rdesign/core && npm run check -w @rdesign/web"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  }
+}

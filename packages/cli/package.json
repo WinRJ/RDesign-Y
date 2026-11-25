@@ -1,0 +1,16 @@
+{
+  "name": "@rdesign/cli",
+  "version": "0.1.0",
+  "description": "RDesign 命令行：YAML 规划文件 → 拓扑图/上架图/连线表/配置脚本",
+  "type": "module",
+  "scripts": {
+    "rdesign": "tsx src/cli.ts"
+  },
+  "dependencies": {
+    "@rdesign/core": "*"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0",
+    "typescript": "~5.9.3"
+  }
+}

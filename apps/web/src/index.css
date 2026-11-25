@@ -1,0 +1,102 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* 浅色科技蓝主题：浅蓝灰底 + 科技蓝强调 + 深灰文字 */
+    --background: 214 100% 97%; /* #F0F5FF */
+    --foreground: 222 47% 11%; /* #111827 */
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+    --primary: 217 100% 55%; /* #1677FF */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 213 100% 96%; /* #E6F4FF */
+    --secondary-foreground: 222 47% 11%;
+    --muted: 213 100% 96%;
+    --muted-foreground: 215 16% 47%; /* #64748B */
+    --accent: 213 100% 96%;
+    --accent-foreground: 217 100% 45%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 214 100% 90%; /* #D6E4FF */
+    --input: 214 100% 90%;
+    --ring: 217 100% 55%;
+    --radius: 0.5rem;
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 222 47% 11%;
+    --sidebar-primary: 217 100% 55%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 213 100% 96%;
+    --sidebar-accent-foreground: 222 47% 11%;
+    --sidebar-border: 214 100% 90%;
+    --sidebar-ring: 217 100% 55%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    color-scheme: light;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-family: 'Inter', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, -apple-system, sans-serif;
+  }
+  code, pre, .font-mono {
+    font-family: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+}
+
+@layer components {
+  /* 科技蓝面板：白底 + 淡蓝边框 + 微蓝阴影 */
+  .bg-panel {
+    background-color: #FFFFFF;
+    border: 1px solid hsl(var(--border));
+    box-shadow: 0 1px 3px 0 rgb(22 119 255 / 0.06);
+  }
+
+  /* 深蓝渐变顶栏 */
+  .bg-tech-header {
+    background: linear-gradient(90deg, #1677FF 0%, #0958D9 100%);
+    border-bottom: 1px solid rgb(255 255 255 / 0.15);
+  }
+
+  /* 科技蓝画布：浅蓝底 + 细网格 */
+  .bg-tech-canvas {
+    background-color: #F0F5FF;
+    background-image:
+      linear-gradient(rgb(22 119 255 / 0.04) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(22 119 255 / 0.04) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+}
+
+@layer utilities {
+  /* 细滚动条 */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgb(22 119 255 / 0.20);
+    border-radius: 4px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgb(22 119 255 / 0.35);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

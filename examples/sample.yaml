@@ -1,0 +1,307 @@
+version: 1
+name: 示例：XX 数据中心一期
+# 示例是单网络：管理与业务共用 SW-CORE / SW-ACC，靠 VLAN 10/20/100 隔离
+structure: triple-fused
+regions:
+  - id: region-1
+    name: 华北
+azs:
+  - id: az-1
+    name: AZ1
+    region: region-1
+  - id: az-2
+    name: AZ2
+    region: region-1
+racks:
+  - id: R01
+    name: R01
+    units: 42
+    az: az-1
+    datacenter: 中卫 A 楼
+    room: A-201
+  - id: R02
+    name: R02
+    units: 42
+    az: az-2
+    datacenter: 中卫 A 楼
+    room: A-202
+devices:
+  - id: sw-core-01
+    role: PSW
+    name: SW-CORE-01
+    type: switch
+    model: CE6881-48S6CQ
+    rack: R01
+    u: 40
+    height: 1
+    vendor: huawei
+    mgmtIp: 10.255.0.11
+    sn: '2102312XYZ0001'
+    vlans:
+      - 10
+      - 20
+      - 100
+  - id: sw-core-02
+    role: PSW
+    name: SW-CORE-02
+    type: switch
+    model: CE6881-48S6CQ
+    rack: R02
+    u: 40
+    height: 1
+    vendor: huawei
+    mgmtIp: 10.255.0.12
+    vlans:
+      - 10
+      - 20
+      - 100
+  - id: sw-acc-01
+    role: ASW
+    plane: mgmt
+    aswKind: compute
+    name: SW-ACC-01
+    type: switch
+    model: CE6881-48S6CQ
+    rack: R01
+    u: 20
+    height: 1
+    vendor: huawei
+    mgmtIp: 10.255.0.21
+    vlans:
+      - 10
+      - 20
+  - id: sw-acc-02
+    role: ASW
+    plane: mgmt
+    aswKind: compute
+    name: SW-ACC-02
+    type: switch
+    model: CE6881-48S6CQ
+    rack: R02
+    u: 20
+    height: 1
+    vendor: huawei
+    mgmtIp: 10.255.0.22
+    vlans:
+      - 10
+      - 20
+  - id: fw-01
+    role: egress-fw
+    name: FW-01
+    type: firewall
+    model: USG6625F
+    rack: R01
+    u: 38
+    height: 1
+    mgmtIp: 10.255.0.1
+  - id: srv-01
+    role: compute
+    name: srv-01
+    type: server
+    model: 2288H V6
+    rack: R01
+    u: 10
+    height: 2
+    mgmtIp: 10.10.0.11
+    sn: '2102312XYZ0101'
+    hardware:
+      cpu: 2×鲲鹏920 5250 48Core
+      memory: 16×32GB
+      systemDisk: 2×480G SSD
+      dataDisk: 8×3.84T NVMe
+    bmc:
+      ip: 10.10.1.11
+      user: Administrator
+    ips:
+      biz-inner: 192.168.10.11
+      storage: 192.168.30.11
+  - id: srv-02
+    role: compute
+    name: srv-02
+    type: server
+    model: 2288H V6
+    rack: R01
+    u: 12
+    height: 2
+    mgmtIp: 10.10.0.12
+    sn: '2102312XYZ0102'
+    hardware:
+      cpu: 2×鲲鹏920 5250 48Core
+      memory: 16×32GB
+      systemDisk: 2×480G SSD
+      dataDisk: 8×3.84T NVMe
+    bmc:
+      ip: 10.10.1.12
+      user: Administrator
+    ips:
+      biz-inner: 192.168.20.12
+      storage: 192.168.30.12
+  - id: srv-03
+    role: compute
+    name: srv-03
+    type: server
+    model: 2288H V6
+    rack: R02
+    u: 10
+    height: 2
+    mgmtIp: 10.20.0.11
+    ips:
+      biz-inner: 192.168.10.13
+  - id: srv-04
+    role: ebs
+    name: srv-04
+    type: server
+    model: 2288H V6
+    rack: R02
+    u: 12
+    height: 2
+    mgmtIp: 10.20.0.12
+    ips:
+      biz-inner: 192.168.20.14
+      storage: 192.168.30.14
+links:
+  # 端口名按型号真实面板写：CE6881-48S6CQ 是 48×10G + 6×100G，
+  # 下行 10GE1/0/1..48、上行 100GE1/0/1..6；写成 GE1/0/49 在设备上不存在。
+  # 核心-接入走 100G 上行口：10G SFP+ 与 100G QSFP28 之间没有这种线，
+  # 速率不同档的"链路"在设备上插不进去，也会让接线表选错线缆规格。
+  - id: lk-1
+    a:
+      device: sw-core-01
+      port: 100GE1/0/1
+    b:
+      device: sw-acc-01
+      port: 100GE1/0/1
+    media: MPO-OM3
+    lengthM: 3
+    desc: 核心-接入互联
+  - id: lk-2
+    a:
+      device: sw-core-02
+      port: 100GE1/0/1
+    b:
+      device: sw-acc-01
+      port: 100GE1/0/2
+    media: MPO-OM3
+    lengthM: 10
+    desc: 核心-接入互联
+  - id: lk-3
+    a:
+      device: sw-core-01
+      port: 100GE1/0/2
+    b:
+      device: sw-acc-02
+      port: 100GE1/0/1
+    media: MPO-OM3
+    lengthM: 10
+    desc: 核心-接入互联
+  - id: lk-4
+    a:
+      device: sw-core-02
+      port: 100GE1/0/2
+    b:
+      device: sw-acc-02
+      port: 100GE1/0/2
+    media: MPO-OM3
+    # 跨柜光纤要走桥架，长度现场量过才填；没勘测就留空，接线表写 <待补充>
+    desc: 核心-接入互联
+  - id: lk-5
+    a:
+      device: fw-01
+      port: GE1/0/0
+    b:
+      device: sw-core-01
+      port: 10GE1/0/24
+    media: CAT6
+    lengthM: 1
+    desc: 出口防火墙
+  - id: lk-6
+    a:
+      device: srv-01
+      port: NIC1
+    b:
+      device: sw-acc-01
+      port: 10GE1/0/1
+    media: DAC
+    lengthM: 3
+    vlan: 10
+    desc: 业务网
+  - id: lk-7
+    a:
+      device: srv-01
+      port: NIC2
+    b:
+      device: sw-acc-02
+      port: 10GE1/0/1
+    media: MMF-OM3
+    lengthM: 10
+    vlan: 10
+    desc: 业务网
+  - id: lk-8
+    a:
+      device: srv-02
+      port: NIC1
+    b:
+      device: sw-acc-01
+      port: 10GE1/0/2
+    media: DAC
+    lengthM: 3
+    vlan: 20
+    desc: 业务网
+  - id: lk-9
+    a:
+      device: srv-03
+      port: NIC1
+    b:
+      device: sw-acc-02
+      port: 10GE1/0/2
+    media: DAC
+    lengthM: 3
+    vlan: 10
+    desc: 业务网
+  - id: lk-10
+    a:
+      device: srv-04
+      port: NIC1
+    b:
+      device: sw-acc-02
+      port: 10GE1/0/3
+    media: DAC
+    lengthM: 3
+    vlan: 20
+    desc: 业务网
+networks:
+  - id: net-mgmt
+    plane: mgmt
+    vlan: 101
+    cidr: 10.10.0.0/24
+    gateway: 10.10.0.254
+    usage: 服务器带内管理
+    terminatedBy: SW-CORE-01
+  - id: net-biz-10
+    plane: biz-inner
+    vlan: 10
+    cidr: 192.168.10.0/24
+    gateway: 192.168.10.254
+    usage: 业务内网 A 组
+    terminatedBy: SW-CORE-01
+  - id: net-biz-20
+    plane: biz-inner
+    vlan: 20
+    cidr: 192.168.20.0/24
+    gateway: 192.168.20.254
+    usage: 业务内网 B 组
+    terminatedBy: SW-CORE-01
+  - id: net-stor
+    plane: storage
+    vlan: 30
+    cidr: 192.168.30.0/24
+    usage: 存储网
+    terminatedBy: SW-CORE-01
+  # 交换机自己的管理网段：设备 mgmtIp 是 10.255.0.x，没有这一段就推不出前缀与网关
+  - id: net-swmgmt
+    plane: oob
+    vlan: 8
+    cidr: 10.255.0.0/24
+    gateway: 10.255.0.254
+    usage: 网络设备管理
+    terminatedBy: SW-CORE-01

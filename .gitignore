@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.local
+.DS_Store
+playwright-report/
+# 真实客户词表约定放在仓库外（../RDesign-词表/customer-words.txt），不得提交。
+customer-words.txt

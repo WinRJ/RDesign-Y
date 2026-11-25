@@ -1,0 +1,504 @@
+// 华为 VRP / CE 系列 —— 默认标准配置生成器
+//
+// 依据：参考规划中 sw_cloud 华为 CE 系列模板（ASW/融合网）的管理平面、VLAN、二层防护、M-LAG 四段。
+// 只落“默认标准配置”，端口/Eth-Trunk 业务聚合/VLAN-IF/路由由接口平面与路由平面另行生成。
+//
+// 命令差异要点（与其余四家对比）：
+//  · 管理口 Meth0/0/0，用 ip binding vpn-instance 绑定 VRF
+//  · 本地用户用 local-user + level（3/2/1），SSH 用 stelnet server enable
+//  · M-LAG 用 dfs-group + peer-link + dfs-group x m-lag y
+
+import {
+  PRESET,
+  TODO,
+  mlagEnabled,
+  mlagL3EnhancedMode,
+  privilegeOfRole,
+  supportsMlagRouteConvergence,
+} from '../presets'
+import { vlanScopeHint, vlansFor } from '../best-practice'
+import { CfgWriter, SEP, noteReferenceVlans, orTodo, prefixToMask, writeFooter, writeHeader } from '../writer'
+import {
+  interfaceToward,
+  panelBasis,
+  planBgp,
+  planBundles,
+  planL3Links,
+  planOspf,
+  planUnusedPorts,
+  prefixToWildcard,
+} from '../plan'
+import { planGateways } from '../gateway'
+import type { MgmtConfig, SwitchIntent } from '../types'
+
+export function generateHuaweiDefaults(intent: SwitchIntent): string {
+  const w = new CfgWriter()
+  const mgmt: MgmtConfig = intent.mgmt ?? {}
+  const vrf = mgmt.vrf ?? PRESET.mgmtVrf
+  const mlag = mlagEnabled(intent)
+
+  writeHeader(w, intent, {
+    scope: '管理平面 / AAA 与 SSH / 系统服务 / SNMPv3 / VLAN 平面 / 二层防护 / M-LAG / 端口平面 / 路由平面',
+    outOfScope: 'NQA/BFD、IPv6 路由',
+  })
+
+  w.blank()
+  w.add('system-view')
+  w.add(`sysname ${intent.hostname}`)
+
+  // ---------- 管理平面 ----------
+  w.blank()
+  w.section('管理平面')
+
+  w.comment('管理 VRF（RD/RT 取参考模板，按本项目规划调整）')
+  w.open(`ip vpn-instance ${vrf}`)
+  w.add(`route-distinguisher ${mgmt.rd ?? PRESET.rd}`)
+  w.add(`vpn-target ${mgmt.rt ?? PRESET.rt} import-extcommunity`)
+  w.add(`vpn-target ${mgmt.rt ?? PRESET.rt} export-extcommunity`)
+  w.add('quit')
+  w.close()
+
+  w.add(SEP)
+  w.comment('管理口：带外管理 + M-LAG 心跳复用')
+  w.open('interface Meth0/0/0')
+  w.add('description OOB&&Mlag-KeepAlive')
+  w.add(`ip binding vpn-instance ${vrf}`)
+  w.add(`ip address ${orTodo(mgmt.ip)} ${orTodo(mgmt.prefix)}`)
+  w.add('quit')
+  w.close()
+
+  w.add(SEP)
+  w.comment('管理静态路由（IPv6 管理路由未纳入首期）')
+  w.add(`ip route-static vpn-instance ${vrf} 0.0.0.0 0.0.0.0 ${orTodo(mgmt.routeNextHop ?? mgmt.gateway)}`)
+
+  w.add(SEP)
+  w.comment('LoopBack0：路由 ID（参考模板置于接口平面，此处作为基础配置生成）')
+  if (intent.loopback?.ip) {
+    w.open('interface LoopBack0')
+    w.add('description RouteID')
+    w.add(`ip address ${intent.loopback.ip} 32`)
+    w.add('quit')
+    w.close()
+  } else {
+    w.comment(`interface LoopBack0 / ip address ${TODO} 32`)
+  }
+
+  // ---------- AAA 与 SSH ----------
+  w.blank()
+  w.section('AAA 与 SSH')
+
+  w.comment('三权分立账号：管理员 / 操作员 / 审计员；口令必须现场补齐')
+  w.open('aaa')
+  if (intent.aaa?.disablePasswordChangePolicy !== false) w.add('undo local-user policy password change')
+  w.add('commit')
+  for (const u of intent.aaa?.users ?? []) {
+    const level = u.privilege ?? privilegeOfRole(u.role)
+    w.add(`local-user ${u.name} password irreversible-cipher ${orTodo(u.password)}`)
+    w.add(`local-user ${u.name} service-type ssh`)
+    w.add(`local-user ${u.name} level ${level}`)
+  }
+  w.add('commit')
+  w.add('quit')
+  w.close()
+
+  if (intent.ssh?.enabled === false) {
+    w.comment('SSH 已显式关闭，跳过 stelnet 与用户线配置')
+  } else {
+    w.add(SEP)
+    w.comment('RSA/ECC 密钥为交互式生成命令，执行时按提示确认密钥长度')
+    w.add('stelnet server enable')
+    w.add('rsa local-key-pair create')
+    w.add('ecc local-key-pair create')
+    if (intent.ssh?.disableBanner !== false) w.add('ssh server security-banner disable')
+    w.add('ssh server-source all-interface')
+    w.add('ssh client first-time enable')
+
+    const vty = intent.ssh?.vtyRange ?? { start: PRESET.vtyStart, end: PRESET.vtyEnd }
+    w.add(SEP)
+    w.comment('Console 用户线')
+    w.open('user-interface console 0')
+    w.add('authentication-mode password')
+    w.add(`set authentication password cipher ${orTodo(intent.ssh?.consolePassword)}`)
+    w.add('user privilege level 3')
+    w.add('quit')
+    w.close()
+
+    w.add(SEP)
+    w.comment('VTY 用户线：仅允许 SSH')
+    w.open(`user-interface vty ${vty.start} ${vty.end}`)
+    w.add('authentication-mode aaa')
+    w.add('user privilege level 3')
+    w.add('protocol inbound ssh')
+    w.add('quit')
+    w.close()
+
+    w.add(SEP)
+    w.comment('关闭明文 Telnet')
+    w.add('telnet server disable')
+    w.add('telnet ipv6 server disable')
+    w.add('undo telnet server-source all-interface')
+    w.add('undo telnet ipv6 server-source all-interface')
+  }
+
+  // ---------- 系统服务 ----------
+  w.blank()
+  w.section('系统服务')
+
+  w.add('lldp enable')
+  w.add('dhcp enable')
+  const tz = mgmt.timezone ?? PRESET.timezone
+  const tzOffset = mgmt.timezoneOffset ?? (mgmt.timezone ? TODO : PRESET.timezoneOffset)
+  w.add(`clock timezone ${tz} add ${tzOffset}`)
+  w.add(`ntp source Meth0/0/0 vpn-instance ${vrf}`)
+  const ntpServers = mgmt.ntpServers ?? []
+  if (ntpServers.length > 0) {
+    for (const s of ntpServers) w.add(`ntp unicast-server ${s} vpn-instance ${vrf}`)
+  } else {
+    w.add(`ntp unicast-server ${TODO} vpn-instance ${vrf}`)
+  }
+
+  // ---------- SNMPv3 ----------
+  w.blank()
+  w.section('SNMPv3')
+  const snmp = intent.snmp ?? {}
+  if (snmp.version === 'v2c') {
+    w.comment('首期仅提供 SNMPv3 模板；v2c 需按本项目安全规范补充 community 与 ACL')
+  } else {
+    w.add('snmp-agent')
+    w.add('snmp-agent sys-info version v3')
+    w.add(`snmp-agent mib-view included ${snmp.readView ?? PRESET.snmpReadView} internet`)
+    w.add(
+      `snmp-agent group v3 ${snmp.group ?? PRESET.snmpGroup} privacy read-view ${
+        snmp.readView ?? PRESET.snmpReadView
+      } notify-view ${snmp.readView ?? PRESET.snmpReadView}`,
+    )
+    const user = snmp.user ?? PRESET.snmpUser
+    w.add(`snmp-agent usm-user v3 ${user}`)
+    w.add(`snmp-agent usm-user v3 ${user} group ${snmp.group ?? PRESET.snmpGroup}`)
+    // 口令按明文写在命令里。`cipher` 是 VRP 的参数名（表示“该口令需加密存储”），
+    // 设备收到明文后自行转成 `%^%#...#%^%#` 存盘——真实配置里就是这个形态
+    // （ISW-MGMT-1/2、PSW1 等 39 份参考配置均为 `authentication-mode sha cipher %^%#...%^%#`）。
+    // 未提供口令时不带 cipher 参数，命令仍合法，执行时设备提示输入。
+    w.add(
+      `snmp-agent usm-user v3 ${user} authentication-mode ${snmp.authProtocol ?? PRESET.snmpAuthProtocol}${
+        snmp.authPassword ? ` cipher ${snmp.authPassword}` : ''
+      }`,
+    )
+    if (!snmp.authPassword) w.comment(`认证口令未提供（${TODO}）：执行时按提示输入`)
+    w.add(
+      `snmp-agent usm-user v3 ${user} privacy-mode ${snmp.privProtocol ?? PRESET.snmpPrivProtocol}${
+        snmp.privPassword ? ` cipher ${snmp.privPassword}` : ''
+      }`,
+    )
+    if (!snmp.privPassword) w.comment(`加密口令未提供（${TODO}）：执行时按提示输入`)
+    w.add('snmp-agent protocol source-interface Meth0/0/0')
+    w.add('snmp-agent protocol source-status all-interface')
+  }
+
+  // ---------- VLAN 平面 ----------
+  w.blank()
+  w.section('VLAN 平面')
+  noteReferenceVlans(w, intent)
+
+  for (const line of vlanScopeHint(intent.structure, intent.role, intent.plane, intent.aswKind, intent.vlans ?? [], {
+    collapsed: intent.collapsed,
+  })) {
+    w.comment(line)
+  }
+  const vlans = [...(intent.vlans ?? [])].sort((a, b) => a.id - b.id)
+  if (vlans.length === 0) {
+    if (vlansFor(intent.structure, intent.role, intent.plane, intent.aswKind, { collapsed: intent.collapsed }).length > 0) {
+      w.comment(`VLAN 清单未提供：${TODO}`)
+    }
+  } else {
+    for (const v of vlans) {
+      w.open(`vlan ${v.id}`)
+      w.add(`name ${v.name}`)
+      w.add('quit')
+      w.close()
+    }
+  }
+
+  writeHuaweiGateways(w, intent)
+
+  // ---------- 二层防护 ----------
+  w.blank()
+  w.section('二层防护')
+  w.add(`stp mode ${intent.l2?.stpMode ?? PRESET.stpMode}`)
+  if (mlag || intent.l2?.vstp) {
+    w.add('stp v-stp enable')
+  } else {
+    w.comment('未启用 M-LAG，跳过 V-STP')
+  }
+  if (intent.l2?.bpduProtection !== false) w.add('stp bpdu-protection')
+  if (intent.l2?.flushDisable !== false) w.add('stp flush disable')
+  if (mlag) {
+    w.add(`stp bridge-address ${orTodo(intent.l2?.bridgeAddress)}`)
+  }
+  w.add(`mac-address aging-time ${intent.l2?.macAgingSeconds ?? PRESET.macAgingSeconds}`)
+
+  // ---------- M-LAG ----------
+  w.blank()
+  w.section('M-LAG')
+  if (!mlag) {
+    w.comment('未启用 M-LAG（缺心跳参数或显式关闭），本段跳过')
+  } else {
+    const m = intent.mlag ?? {}
+    w.comment('DFG Group：主备协商；心跳复用管理口 / MGMT VRF')
+    w.open(`dfs-group ${orTodo(m.domainId)}`)
+    w.add(`priority ${orTodo(m.priority)}`)
+    w.add(`source ip ${orTodo(m.keepAliveIp ?? mgmt.ip)} vpn-instance ${vrf} peer ${orTodo(m.peerKeepAliveIp)}`)
+    w.add('quit')
+    w.close()
+
+    w.add(SEP)
+    w.comment('peer-link：负载分担与故障倒换通道')
+    w.open(`interface Eth-Trunk ${m.peerLinkTrunkId ?? PRESET.peerLinkTrunkId}`)
+    w.add('description To-PeerLink')
+    const ports = m.peerLinkPorts ?? []
+    if (ports.length > 0) for (const p of ports) w.add(`trunkport ${p}`)
+    else w.add(`trunkport ${TODO}`)
+    w.add('mode lacp-static')
+    w.add('peer-link 1')
+    w.add('port vlan exclude 1')
+    w.add('commit')
+    w.add('quit')
+    w.close()
+
+    w.add(SEP)
+    w.comment('M-LAG 转发能力：按型号分档（两组语义均为使能，仅命令写法不同）')
+    const l3Mode = mlagL3EnhancedMode(intent.model)
+    const l3Wanted = m.layer3Enhanced ?? (l3Mode ? true : undefined)
+    if (l3Wanted === true) {
+      if (l3Mode === 'undo-disable') {
+        w.comment(`按型号 ${intent.model} 查表：A 组写法（恢复默认即增强）`)
+        w.add('undo m-lag forward layer-3 enhanced disable')
+      } else if (l3Mode === 'enable') {
+        w.comment(`按型号 ${intent.model} 查表：B 组写法（显式使能）`)
+        w.add('m-lag forward layer-3 enhanced enable')
+      } else {
+        w.comment(`型号未收录于参考型号表，按显式使能处理；确认型号后核对：${TODO}`)
+        w.add('m-lag forward layer-3 enhanced enable')
+      }
+    } else if (l3Wanted === false) {
+      w.comment('三层转发增强未启用（规划明确不需要或型号默认已满足）')
+    } else {
+      w.comment(
+        intent.model
+          ? `型号 ${intent.model} 未收录于参考型号表，三层转发增强写法待确认：${TODO}`
+          : `型号未提供，三层转发增强写法待确认：${TODO}`,
+      )
+    }
+    if (m.routeConvergenceEnhanced) {
+      if (supportsMlagRouteConvergence(intent.model)) {
+        w.add('m-lag forward route convergence enhanced enable')
+      } else {
+        w.comment('路由收敛增强仅 CE6820H/CE6863H/CE6881H 系列支持，当前型号不支持，已跳过')
+      }
+    }
+    if (m.layer2OverlayEnhanced) {
+      w.add('m-lag forward layer-2 overlay enhanced enable')
+    }
+  }
+
+  writeHuaweiPorts(w, intent)
+  writeHuaweiUnusedPorts(w, intent)
+  writeHuaweiRouting(w, intent)
+
+  w.blank()
+  w.add('return')
+  w.comment('核对无误后保存：save')
+
+  writeFooter(w, intent)
+  return w.toString()
+}
+
+/**
+ * 端口平面：服务器/裸金属接入的 Eth-Trunk，与上行三层互联口。
+ * 写法取自参考配置：`interface Eth-Trunk N` + `trunkport <物理口>` + `mode lacp-static`
+ * +（M-LAG 双归时）`dfs-group <域号> m-lag <组号>`。
+ */
+function writeHuaweiPorts(w: CfgWriter, intent: SwitchIntent): void {
+  const bundles = planBundles(intent)
+  const links = planL3Links(intent)
+  if (bundles.length === 0 && links.length === 0) return
+
+  w.blank()
+  w.section('端口平面')
+
+  for (const [bi, b] of bundles.entries()) {
+    if (bi > 0) w.add(SEP)
+    w.comment(
+      b.mlagId === undefined
+        ? `聚合口 ${b.trunkId}：单机聚合`
+        : `聚合口 ${b.trunkId}：M-LAG 双归（dfs-group ${intent.mlag?.domainId ?? '待补充'} m-lag ${b.mlagId}）`,
+    )
+    w.open(`interface Eth-Trunk ${b.trunkId}`)
+    if (b.description) w.add(`description ${b.description}`)
+    w.add('mode lacp-static')
+    if (b.memberPorts.length > 0) for (const p of b.memberPorts) w.add(`trunkport ${p}`)
+    else w.add(`trunkport ${TODO}`)
+    if (b.mlagId !== undefined) w.add(`dfs-group ${orTodo(intent.mlag?.domainId)} m-lag ${b.mlagId}`)
+    if (b.mode === 'access') {
+      w.add('port link-type access')
+      w.add(`port default vlan ${b.pvid !== undefined ? b.pvid : TODO}`)
+    } else {
+      w.add('port link-type trunk')
+      w.add(`port trunk allow-pass vlan ${b.allowVlans.length > 0 ? b.allowVlans.join(' ') : TODO}`)
+      w.add('undo port trunk allow-pass vlan 1')
+      // 未给 pvid 时不写：设备默认 VLAN 1，不为规划做决定
+      if (b.pvid !== undefined) w.add(`port trunk pvid vlan ${b.pvid}`)
+    }
+    w.add('commit')
+    w.add('quit')
+    w.close()
+  }
+
+  for (const [li, l] of links.entries()) {
+    if (li > 0 || bundles.length > 0) w.add(SEP)
+    w.comment(l.peerHostname ? `三层互联口：To ${l.peerHostname}` : '三层互联口')
+    w.open(`interface ${l.interface}`)
+    if (l.peerHostname) w.add(`description To_${l.peerHostname}`)
+    w.add('undo portswitch')
+    w.add(`ip address ${l.ip} ${prefixToMask(l.prefix)}`)
+    w.add('commit')
+    w.add('quit')
+    w.close()
+  }
+}
+
+/**
+ * 路由平面：M-LAG 横连跑 OSPF（只传 loopback 与互联路由）→ loopback 建 iBGP → 上行直连口建 eBGP。
+ * 依据参考配置：Vlanif<互联 VLAN> 配 `ospf network-type p2p`；ospf 进程 `silent-interface all` 后
+ * 单独放开该 VLAN；BGP 的 iBGP 组 `connect-interface LoopBack0`，eBGP 逐邻居 `connect-interface <直连口>`。
+ */
+function writeHuaweiRouting(w: CfgWriter, intent: SwitchIntent): void {
+  const ospf = planOspf(intent)
+  const bgp = planBgp(intent)
+  if (!ospf.enabled && !bgp.enabled) return
+
+  w.blank()
+  w.section('路由平面')
+  w.comment('模型：M-LAG 横连跑 OSPF 传 loopback 路由，再经 loopback 建 iBGP；上行用直连口建 eBGP')
+
+  if (ospf.enabled) {
+    w.comment('OSPF 互联 VLAN：M-LAG peer-link 上跑 p2p（项目级参数，按本项目 IP 规划取值）')
+    if (ospf.interlinkVlan !== undefined) {
+      w.open(`vlan ${ospf.interlinkVlan}`)
+      w.add('name Ospf-Link')
+      w.add('quit')
+      w.close()
+
+      w.open(`interface Vlanif${ospf.interlinkVlan}`)
+      w.add('description Ospf-Link')
+      w.add(`ip address ${orTodo(ospf.interlinkIp)} ${prefixToMask(ospf.interlinkPrefix)}`)
+      w.add('ospf network-type p2p')
+      w.add('commit')
+      w.add('quit')
+      w.close()
+    } else {
+      w.comment(`OSPF 互联 VLAN 未提供：vlan ${TODO} + interface Vlanif${TODO}（项目级参数，禁止猜）`)
+    }
+
+    w.add(SEP)
+    w.open(`ospf ${ospf.processId} router-id ${orTodo(ospf.routerId)}`)
+    w.add('silent-interface all')
+    if (ospf.interlinkVlan !== undefined) w.add(`undo silent-interface Vlanif${ospf.interlinkVlan}`)
+    else w.add(`undo silent-interface Vlanif${TODO}`)
+    w.add('spf-schedule-interval 10')
+    w.add('bandwidth-reference 100000')
+    w.add(`area ${ospf.area}`)
+    for (const n of ospf.networks) {
+      w.add(`network ${n.ip} ${prefixToWildcard(n.prefix) ?? TODO}`)
+    }
+    w.add('quit')
+    w.add('quit')
+    w.close()
+  }
+
+  if (bgp.enabled) {
+    if (ospf.enabled) w.add(SEP)
+    w.comment('BGP：横向 iBGP 经 loopback（同一 AS），上行 eBGP 走直连口')
+    w.open(`bgp ${orTodo(bgp.as)}`)
+    w.add(`router-id ${orTodo(bgp.routerId)}`)
+
+    if (bgp.ibgp.length > 0) {
+      w.add('group PEER-IBGP internal')
+      w.add('peer PEER-IBGP connect-interface LoopBack0')
+      for (const p of bgp.ibgp) {
+        if (p.as !== undefined) w.add(`peer ${p.address} as-number ${p.as}`)
+        w.add(`peer ${p.address} group PEER-IBGP`)
+      }
+    }
+    if (bgp.ebgp.length > 0) {
+      w.add('group PEER-EBGP external')
+      for (const p of bgp.ebgp) {
+        if (p.as !== undefined) w.add(`peer ${p.address} as-number ${p.as}`)
+        w.add(`peer ${p.address} group PEER-EBGP`)
+        w.add(`peer ${p.address} connect-interface ${p.updateSource ?? interfaceToward(intent, p.address) ?? TODO}`)
+      }
+    }
+
+    w.enter('ipv4-family unicast')
+    if (bgp.ibgp.length > 0) {
+      w.add('peer PEER-IBGP enable')
+      w.add('peer PEER-IBGP next-hop-local')
+      if (bgp.ibgp.some((p) => p.defaultRouteAdvertise)) w.add('peer PEER-IBGP default-route-advertise')
+    }
+    if (bgp.ebgp.length > 0) {
+      w.add('peer PEER-EBGP enable')
+      if (bgp.ebgp.some((p) => p.defaultRouteAdvertise)) w.add('peer PEER-EBGP default-route-advertise')
+    }
+    for (const p of [...bgp.ibgp, ...bgp.ebgp]) w.add(`peer ${p.address} enable`)
+    w.add('maximum load-balancing 32')
+    for (const n of bgp.networks) w.add(`network ${n.ip} ${prefixToMask(n.prefix)}`)
+    w.leave('quit')
+    w.add('quit')
+    w.close()
+  }
+}
+
+
+function writeHuaweiGateways(w: CfgWriter, intent: SwitchIntent): void {
+  const gateways = planGateways(intent)
+  if (gateways.length === 0) return
+  w.blank()
+  w.section('VLAN-IF 业务网关')
+  for (const gateway of gateways) {
+    w.open(`interface Vlanif${gateway.id}`)
+    w.add(`description ${gateway.name}`)
+    if (gateway.mtu) w.add(`mtu ${gateway.mtu}`)
+    w.add(`ip address ${orTodo(gateway.ip)} ${orTodo(gateway.prefix)}`)
+    if (gateway.vrrpVirtualIp) {
+      w.add(`vrrp vrid ${gateway.vrrpVrid} virtual-ip ${gateway.vrrpVirtualIp}`)
+      if (gateway.vrrpPriority !== undefined) w.add(`vrrp vrid ${gateway.vrrpVrid} priority ${gateway.vrrpPriority}`)
+    }
+    if (gateway.dhcpServers?.length) {
+      w.add('dhcp select relay')
+      w.add('dhcp relay information enable')
+      for (const server of gateway.dhcpServers) w.add(`dhcp relay server-ip ${server}`)
+      if (gateway.ip) w.add(`dhcp relay source-ip ${gateway.ip}`)
+    }
+    w.add('commit')
+    w.add('quit')
+    w.close()
+  }
+}
+
+
+function writeHuaweiUnusedPorts(w: CfgWriter, intent: SwitchIntent): void {
+  const ports = planUnusedPorts(intent)
+  if (ports.length === 0) return
+  w.blank()
+  w.section('未使用端口（默认 shutdown）')
+  const basis = panelBasis(intent)
+  if (basis) w.comment(basis)
+  for (const port of ports) {
+    w.open(`interface ${port}`)
+    w.add('description Unused-Shutdown')
+    w.add('shutdown')
+    w.add('commit')
+    w.add('quit')
+    w.close()
+  }
+}

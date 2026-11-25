@@ -1,0 +1,7 @@
+* text=auto eol=lf
+# shell 脚本必须是 LF：带 CR 的脚本到 Linux 上会报 "$'\r': command not found"，
+# 而 Windows 工作区默认容易写成 CRLF，这里显式兜一层。
+*.sh text eol=lf
+*.png binary
+*.xlsx binary
+*.docx binary

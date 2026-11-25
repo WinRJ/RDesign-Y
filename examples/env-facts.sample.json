@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "collectedAt": "2026-11-25T02:10:00Z",
+  "collector": {
+    "host": "master1-a01-10u-101-demo",
+    "tool": "rdesign-collect-env",
+    "version": "1.0.0"
+  },
+  "os": {
+    "distro": "Kylin",
+    "release": "V10",
+    "kernel": "4.19.90-24.4.v2101.ky10.aarch64",
+    "arch": "aarch64"
+  },
+  "cpu": {
+    "model": "Kunpeng-920",
+    "sockets": 2,
+    "coresPerSocket": 32,
+    "threadsPerCore": 1,
+    "logical": 64
+  },
+  "memory": {
+    "totalMiB": 523264,
+    "availableMiB": 498176
+  },
+  "hugepages": {
+    "total": 0,
+    "free": 0,
+    "sizeKiB": 2048,
+    "thp": "always [madvise] never"
+  },
+  "disks": [
+    { "name": "sda", "sizeGiB": 894, "model": "HUS726T960ALA600", "rotational": false, "transport": "sata" },
+    { "name": "sdb", "sizeGiB": 894, "model": "HUS726T960ALA600", "rotational": false, "transport": "sata" },
+    { "name": "nvme0n1", "sizeGiB": 3576, "model": "SAMSUNG MZQL23T8HCLS-00A07", "rotational": false, "transport": "nvme" },
+    { "name": "nvme1n1", "sizeGiB": 3576, "model": "SAMSUNG MZQL23T8HCLS-00A07", "rotational": false, "transport": "nvme" },
+    { "name": "nvme2n1", "sizeGiB": 3576, "model": "SAMSUNG MZQL23T8HCLS-00A07", "rotational": false, "transport": "nvme" },
+    { "name": "nvme3n1", "sizeGiB": 3576, "model": "SAMSUNG MZQL23T8HCLS-00A07", "rotational": false, "transport": "nvme" }
+  ],
+  "mounts": [
+    { "mountpoint": "/", "device": "/dev/mapper/klas-root", "fstype": "xfs", "sizeGiB": 100, "usedGiB": 30, "availGiB": 70, "options": ["rw", "noatime"] },
+    { "mountpoint": "/var", "device": "/dev/mapper/klas-var", "fstype": "xfs", "sizeGiB": 200, "usedGiB": 40, "availGiB": 160, "options": ["rw"] },
+    { "mountpoint": "/data", "device": "/dev/md0", "fstype": "xfs", "sizeGiB": 7152, "usedGiB": 120, "availGiB": 7032, "options": ["rw", "noatime"] }
+  ],
+  "nics": [
+    { "name": "enp3s0f0", "mac": "00:0a:35:11:22:01", "speedMbps": 25000, "operstate": "up", "master": "bond0", "virtual": false },
+    { "name": "enp3s0f1", "mac": "00:0a:35:11:22:02", "speedMbps": 25000, "operstate": "up", "master": "bond0", "virtual": false },
+    { "name": "enp4s0f0", "mac": "00:0a:35:11:22:03", "speedMbps": 25000, "operstate": "up", "master": "bond1", "virtual": false },
+    { "name": "enp4s0f1", "mac": "00:0a:35:11:22:04", "speedMbps": 25000, "operstate": "up", "master": "bond1", "virtual": false },
+    { "name": "bond0", "mac": "00:0a:35:11:22:01", "operstate": "up", "virtual": true },
+    { "name": "bond1", "mac": "00:0a:35:11:22:03", "operstate": "up", "virtual": true },
+    { "name": "lo", "operstate": "unknown", "virtual": true }
+  ],
+  "timeSync": {
+    "service": "chronyd",
+    "running": true,
+    "synchronized": true,
+    "servers": ["10.0.0.11", "10.0.0.12"]
+  },
+  "security": {
+    "selinux": "enforcing",
+    "firewalld": false,
+    "ufw": false
+  },
+  "kernelParams": {
+    "net.ipv4.ip_forward": "0",
+    "kernel.pid_max": "4194304",
+    "fs.file-max": "6815744",
+    "vm.swappiness": "10",
+    "net.core.somaxconn": "1024"
+  }
+}

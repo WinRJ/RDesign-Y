@@ -1,0 +1,402 @@
+// 首页：整个应用的容器与唯一状态持有者
+//
+// 三栏结构：左侧菜单（项目列表，每个项目展开后是它的四个视图）、中间当前视图、
+// 右侧编辑器（表单 / YAML 双通道）。三栏宽度可拖拽，比例不持久化——它跟屏幕尺寸走，
+// 换台机器沿用旧比例反而会挤坏布局。
+//
+// 这里只做三件事：① 持有多项目状态（useProject）；② 按菜单项切换视图；
+// ③ 顶栏的项目级操作（导入/保存/下载/重置示例）；创建与删除项目在左侧菜单里，跟项目列表放在一起。
+// 任何规划数据的计算都不在这里——渲染与校验一律调 @rdesign/core，
+// 否则网页算一套、CLI 算一套，交出去的图与脚本会对不上。
+
+import { useEffect, useRef, useState } from 'react'
+import type { Link, Project } from '@rdesign/core'
+import { useProject } from '@/hooks/useProject'
+import { projectToYaml, parseProject, uid } from '@rdesign/core'
+import { downloadFile } from '@/lib/export'
+import { afterDeleteProject, toggleExpanded, withExpanded } from '@/lib/projectTree'
+import EditorPanel, { type MainTab } from '@/sections/EditorPanel'
+import TopologyCanvas from '@/sections/TopologyCanvas'
+import RackView from '@/sections/RackView'
+import LinkTable from '@/sections/LinkTable'
+import ConfigView from '@/sections/ConfigView'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import {
+  Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
+} from '@/components/ui/dialog'
+import { Group, Panel, Separator } from 'react-resizable-panels'
+import {
+  Network, LayoutGrid, Table2, Terminal, Upload, Download, RotateCcw,
+  ChevronRight, Plus, Save, Trash2,
+} from 'lucide-react'
+
+// 菜单是两层：每个项目是一个一级项（展开后露出它的四个交付视图）。
+// 这四份视图全部由该项目的数据派生——换项目，四份视图跟着换数据，所以它们是项目的子项而不是平级项。
+// 平级排列会让人以为「拓扑」「连线表」是全局对象，切项目时找不到它们为什么变了。
+const VIEW_ITEMS: { id: MainTab; label: string; icon: React.ReactNode }[] = [
+  { id: 'topology', label: '拓扑', icon: <Network className="h-4 w-4" /> },
+  { id: 'rack', label: '上架图', icon: <LayoutGrid className="h-4 w-4" /> },
+  { id: 'links', label: '连线表', icon: <Table2 className="h-4 w-4" /> },
+  { id: 'config', label: '配置脚本', icon: <Terminal className="h-4 w-4" /> },
+]
+
+function ProjectOverview({ project }: { project: Project }) {
+  const stats = [
+    { label: 'Region', value: project.regions.length },
+    { label: 'AZ', value: project.azs.length },
+    { label: '机柜', value: project.racks.length },
+    { label: '设备', value: project.devices.length },
+    { label: '链路', value: project.links.length },
+    { label: '网段', value: project.networks?.length ?? 0 },
+  ]
+  return (
+    <div className="p-6">
+      <h2 className="font-mono text-lg font-semibold text-slate-900">{project.name}</h2>
+      <p className="text-muted-foreground mt-1 font-mono text-xs">项目概览</p>
+      <div className="mt-6 grid max-w-lg grid-cols-3 gap-4">
+        {stats.map((s) => (
+          <div key={s.label} className="bg-panel rounded-lg p-4 text-center">
+            <div className="font-mono text-2xl font-bold text-primary">{s.value}</div>
+            <div className="text-muted-foreground mt-1 font-mono text-xs">{s.label}</div>
+          </div>
+        ))}
+      </div>
+      <p className="text-muted-foreground mt-6 max-w-lg font-mono text-xs leading-relaxed">
+        在右侧「表单」中录入项目名称与网段规划，或在「上架图」里补机柜（机房/房间）与设备台账
+        （SN、CPU/内存/磁盘、BMC、多平面地址）；「连线表」添加链路，即可在中间区域查看实时规划效果。
+        也可以切换到 YAML 直接编辑完整配置。
+      </p>
+    </div>
+  )
+}
+
+export default function Home() {
+  const {
+    project, projectList, currentId,
+    setProject, createProject, switchProject, deleteProject, saveProject, resetSample, updateDevicePos,
+  } = useProject()
+  const [activeTab, setActiveTab] = useState<MainTab>('project')
+  const [importError, setImportError] = useState<string | null>(null)
+  const [newProjectName, setNewProjectName] = useState('')
+  const [createOpen, setCreateOpen] = useState(false)
+  // 待删除的项目 id：确认框删的是「列表里点中的那个」，不一定是当前项目
+  const [deletingId, setDeletingId] = useState<string | null>(null)
+  // 左侧哪几个项目展开着——是集合不是单值。多个项目时用户常要对照两个项目的视图，
+  // 展开 A 就收起 B 会让他每次都在「看一眼」和「切回来」之间来回点。
+  // 切项目只往集合里加，不替换：切过去自动展开新的，原来那个保持原样。
+  const [expandedIds, setExpandedIds] = useState<string[]>(() => [currentId])
+  const [saved, setSaved] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    setExpandedIds((prev) => withExpanded(prev, currentId))
+  }, [currentId])
+
+  const toggleProjectExpanded = (id: string) =>
+    setExpandedIds((prev) => toggleExpanded(prev, id))
+
+  const deleting = deletingId ? projectList.find((p) => p.id === deletingId)?.project : undefined
+
+  // 导入 YAML：校验不通过就只提示、不覆盖当前项目——半份模型比旧数据更危险
+  const onImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    file.text().then((text) => {
+      const { project: parsed, issues } = parseProject(text)
+      if (parsed) {
+        setProject(parsed)
+        setImportError(null)
+      } else {
+        setImportError(issues.map((i) => i.message).join('；'))
+        setTimeout(() => setImportError(null), 5000)
+      }
+    })
+  }
+
+  const handleCreate = () => {
+    const name = newProjectName.trim()
+    if (!name) return
+    createProject(name)
+    setNewProjectName('')
+    setCreateOpen(false)
+    setActiveTab('project')
+  }
+
+  const handleSave = () => {
+    if (saveProject()) {
+      setSaved(true)
+      setTimeout(() => setSaved(false), 1500)
+    }
+  }
+
+  // 画布上拖出来的链路只有两端设备，端口留空——端口名必须照设备面板填，
+  // 以前只能到「连线表」补；现在点中连线就地改（TopologyCanvas 的浮层），
+  // 但端口本身仍然留空：空端口是诚实的缺口，不是遗漏
+  const addLink = (aDevice: string, bDevice: string) => {
+    setProject({
+      ...project,
+      links: [
+        ...project.links,
+        { id: uid('lk'), a: { device: aDevice, port: '' }, b: { device: bDevice, port: '' }, media: 'DAC' },
+      ],
+    })
+  }
+
+  const updateLink = (id: string, patch: Partial<Link>) => {
+    setProject({ ...project, links: project.links.map((l) => (l.id === id ? { ...l, ...patch } : l)) })
+  }
+
+  const deleteLink = (id: string) => {
+    setProject({ ...project, links: project.links.filter((l) => l.id !== id) })
+  }
+
+  const handleDeleteProject = () => {
+    if (!deletingId) return
+    const removed = deletingId
+    deleteProject(removed)
+    // 删掉的项目要退出展开集合：留着它，将来重新导入同 id 的 YAML 会自己展开
+    setExpandedIds((prev) => afterDeleteProject(prev, removed))
+    setDeletingId(null)
+    setActiveTab('project')
+  }
+
+  // 点项目名：切到它并看概览。展开/收起交给左边的箭头单独控制——
+  // 两件事挤在一个按钮上，就会出现「想切项目却把菜单收起来了」
+  const selectProject = (projectId: string) => {
+    if (projectId !== currentId) switchProject(projectId)
+    setActiveTab('project')
+  }
+
+  // 点子项：先确保在该项目上，再切视图。展开着的若是别的项目，点子项的意思就是
+  // 「切到那个项目的这个视图」，不该先切项目再让用户点第二下
+  const openView = (projectId: string, tab: MainTab) => {
+    if (projectId !== currentId) switchProject(projectId)
+    setActiveTab(tab)
+  }
+
+  // 视图切换：五个视图各自从同一份 project 派生，不缓存中间结果，
+  // 所以右侧表单改一个字，中间视图立刻跟着变
+  const renderView = () => {
+    switch (activeTab) {
+      case 'project':
+        return <ProjectOverview project={project} />
+      case 'topology':
+        return (
+          <TopologyCanvas
+            project={project}
+            onMoveNode={updateDevicePos}
+            onAddLink={addLink}
+            onUpdateLink={updateLink}
+            onDeleteLink={deleteLink}
+            onResetLayout={() =>
+              setProject({ ...project, devices: project.devices.map(({ pos: _pos, ...d }) => d) })
+            }
+          />
+        )
+      case 'rack':
+        return <RackView project={project} />
+      case 'links':
+        return <LinkTable project={project} />
+      case 'config':
+        return <ConfigView project={project} />
+    }
+  }
+
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-background">
+      {/* 顶栏：Logo + 当前项目名 + 项目级操作。
+          项目切换与增删都在左侧菜单里，这里不再放下拉框——同一件事两处入口，
+          两边的选中态迟早对不上 */}
+      <header className="bg-tech-header flex h-12 shrink-0 items-center gap-3 px-4 text-white">
+        <div className="flex shrink-0 items-center gap-2">
+          <Network className="h-4 w-4 text-white" />
+          <h1 className="font-mono text-sm font-semibold tracking-wide">RDesign 云平台交付规划系统</h1>
+        </div>
+        {/* 只作上下文提示：现在改的是哪个项目。长名截断，不挤右侧按钮 */}
+        <span className="max-w-[16rem] truncate font-mono text-xs text-white/70" title={project.name}>
+          / {project.name}
+        </span>
+
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <input ref={fileRef} type="file" accept=".yaml,.yml,.txt" className="hidden" onChange={onImport} />
+          <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={() => fileRef.current?.click()}>
+            <Upload className="h-3.5 w-3.5" /> 导入
+          </Button>
+          <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={handleSave}>
+            <Save className="h-3.5 w-3.5" /> {saved ? '已保存' : '保存配置'}
+          </Button>
+          <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white"
+            onClick={() => downloadFile(`${project.name}.yaml`, projectToYaml(project), 'text/yaml')}>
+            <Download className="h-3.5 w-3.5" /> 下载配置
+          </Button>
+          <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={resetSample}>
+            <RotateCcw className="h-3.5 w-3.5" /> 重置示例
+          </Button>
+        </div>
+      </header>
+
+      {/* 创建项目：入口在左侧菜单底部，这里只留确认框 */}
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-mono text-sm">创建新项目</DialogTitle>
+          </DialogHeader>
+          <Input
+            className="font-mono text-xs"
+            placeholder="请输入项目名称"
+            value={newProjectName}
+            onChange={(e) => setNewProjectName(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && handleCreate()}
+          />
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setCreateOpen(false)}>取消</Button>
+            <Button size="sm" onClick={handleCreate}>创建</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 删除项目：只存 localStorage，删了就真没了——所以要报清「删掉什么」并要求二次确认。
+          删的不一定是当前项目：左侧每行都有自己的删除入口，标题与条数按 deletingId 取 */}
+      <Dialog open={deletingId !== null} onOpenChange={(open) => { if (!open) setDeletingId(null) }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-mono text-sm">删除项目「{deleting?.name ?? ''}」</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2 font-mono text-xs leading-relaxed text-slate-600">
+            <p>
+              将删除 {deleting?.devices.length ?? 0} 台设备、{deleting?.links.length ?? 0} 条链路、
+              {deleting?.racks.length ?? 0} 个机柜、{deleting?.networks?.length ?? 0} 条网段。
+            </p>
+            <p className="rounded border border-red-200 bg-red-50 px-2 py-1.5 text-red-600">
+              项目只存在本机浏览器（localStorage）里，删除后无法恢复，也没有服务端备份。
+              需要留档请先点顶栏「下载配置」导出一份 YAML。
+            </p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setDeletingId(null)}>取消</Button>
+            <Button size="sm" className="bg-red-600 hover:bg-red-700" onClick={handleDeleteProject}>
+              确认删除
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      {importError && (
+        <div className="border-b border-red-200 bg-red-50 px-4 py-1.5 font-mono text-xs text-red-600">
+          导入失败：{importError}
+        </div>
+      )}
+
+      {/* 主体：左菜单 + 中视图 + 右表单（可拖拽） */}
+      <Group orientation="horizontal" className="min-h-0 flex-1">
+        {/* 最小宽度用像素而不是百分比：菜单是导航，两行文字（「配置脚本」）加缩进后
+            在窄窗口下按百分比会被压到只露出「配…」，看不出层级 */}
+        <Panel defaultSize="12" minSize="150px" maxSize="22">
+          <aside className="border-border bg-panel flex h-full flex-col border-r p-2">
+            {/* 项目列表：每个项目是一个一级项，展开后露出该项目的四个视图。
+                多项目时这一列就是项目清单，不再靠顶栏下拉框选 */}
+            <div className="min-h-0 flex-1 overflow-auto">
+              {projectList.map((p) => {
+                const isCurrent = p.id === currentId
+                const isExpanded = expandedIds.includes(p.id)
+                return (
+                  <div key={p.id} className="group mb-0.5">
+                    {/* relative 必须在这一层（项目行），不能放外层 group 上：
+                        外层还包着子项列表，top-1/2 会把删除按钮定到「行 + 四个子项」的中点 */}
+                    <div
+                      className={`relative flex items-center gap-0.5 rounded-md ${
+                        isCurrent ? 'bg-blue-50' : 'hover:bg-slate-100'
+                      }`}
+                    >
+                      {/* 箭头只管展开/收起，项目名只管切项目。挤在一个按钮上，
+                          会出现「想切项目却把菜单收起来」。展开是各项目独立的，
+                          展开一个不影响其他项目的展开态 */}
+                      <button
+                        type="button"
+                        onClick={() => toggleProjectExpanded(p.id)}
+                        aria-expanded={isExpanded}
+                        aria-label={isExpanded ? `收起 ${p.name}` : `展开 ${p.name}`}
+                        className="shrink-0 rounded p-1 text-slate-400 hover:text-primary"
+                      >
+                        <ChevronRight className={`h-3.5 w-3.5 transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => selectProject(p.id)}
+                        title={p.name}
+                        className={`min-w-0 flex-1 truncate py-1.5 pr-1 text-left font-mono text-xs ${
+                          isCurrent ? 'font-semibold text-primary' : 'text-slate-700'
+                        }`}
+                      >
+                        {p.name}
+                      </button>
+                      {/* 删除入口绝对定位浮在行右端：常态不占名字的宽度（左侧栏只有 150~190px，
+                          常驻占位会把项目名截成「示例：XX 数据…」），hover 时盖住名字末尾，可接受 */}
+                      <button
+                        type="button"
+                        onClick={() => setDeletingId(p.id)}
+                        aria-label={`删除项目 ${p.name}`}
+                        className={`invisible absolute right-1 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 group-hover:visible hover:text-red-600 ${
+                          isCurrent ? 'bg-blue-50' : 'bg-white group-hover:bg-slate-100'
+                        }`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="mt-0.5 ml-[1.15rem] border-l-2 border-blue-200 pl-1.5">
+                        {VIEW_ITEMS.map((item) => {
+                          const active = isCurrent && activeTab === item.id
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => openView(p.id, item.id)}
+                              className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left font-mono text-xs transition-colors ${
+                                active ? 'bg-primary text-white' : 'text-slate-600 hover:bg-blue-50 hover:text-primary'
+                              }`}
+                            >
+                              {item.icon}
+                              <span className="truncate">{item.label}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+
+            {/* 创建项目放在列表底部，和项目清单同属一块，不再占顶栏 */}
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="mt-2 flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-dashed border-slate-300 px-2 py-1.5 font-mono text-xs text-slate-600 hover:border-primary hover:text-primary"
+            >
+              <Plus className="h-3.5 w-3.5" /> 创建项目
+            </button>
+          </aside>
+        </Panel>
+
+        <Separator className="w-1 cursor-col-resize bg-blue-100 transition-colors hover:bg-blue-400" />
+
+        <Panel>
+          <main className="h-full min-w-0 overflow-auto">
+            {renderView()}
+          </main>
+        </Panel>
+
+        <Separator className="w-1 cursor-col-resize bg-blue-100 transition-colors hover:bg-blue-400" />
+
+        <Panel defaultSize="25" minSize="18" maxSize="40">
+          <aside className="border-border bg-panel h-full overflow-hidden border-l">
+            <EditorPanel project={project} setProject={setProject} activeTab={activeTab} />
+          </aside>
+        </Panel>
+      </Group>
+    </div>
+  )
+}

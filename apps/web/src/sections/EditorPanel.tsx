@@ -1,0 +1,1133 @@
+// 右侧编辑面板：表单 / YAML 双通道
+//
+// 两个通道改的是同一份 Project：
+//  · 表单按 activeTab 显示对应模块的字段（项目 / 上架图 / 连线表 …），适合逐项录入；
+//  · YAML 直接编辑全文，适合粘贴已有规划或批量改。
+// 表单输入即时写回（受控组件 + setProject），没有「保存」按钮：中间视图与导出物
+// 都从同一份数据派生，多一个保存状态就多一个「看到的是旧值」的机会。
+//
+// 服务器主机名在这里就转小写（输入即转、失焦再规整），不等到校验才报错：
+// 大写主机名在 core 里是 error，早一步修正比事后找错省事。
+
+import { useEffect, useMemo, useState } from 'react'
+import type { AswKind, Device, Link, NetworkSegment, NetPlane, NetworkStructure, Project } from '@rdesign/core'
+import {
+  uid,
+  ASW_KINDS,
+  ASW_KIND_LABEL,
+  DEVICE_CATEGORIES,
+  NET_PLANES,
+  NET_PLANE_LABEL,
+  NETWORK_STRUCTURES,
+  STRUCTURE_LABEL,
+  asHostnameInput,
+  findRoleOption,
+  findVendorOption,
+  findOccupant,
+  getCategoryByType,
+  inCidr,
+  modelsOf,
+  normalizeServerHostname,
+  placeDevice,
+  MEDIA_HINTS,
+  parseIpCidr,
+  parseIpv4,
+} from '@rdesign/core'
+import { parseProject, projectToYaml, type ValidationIssue } from '@rdesign/core'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Plus, Trash2, RefreshCw, Check, ChevronDown, ChevronRight } from 'lucide-react'
+import { ModelPicker } from '@/components/model-picker'
+
+export type MainTab = 'project' | 'topology' | 'rack' | 'links' | 'config'
+
+interface Props {
+  project: Project
+  setProject: (p: Project) => void
+  activeTab: MainTab
+}
+
+const inputCls = 'h-7 px-2 font-mono text-xs'
+/** 格式不对时立刻变红框：IP/网段这类字段等提交才报错，等于让人把错值抄进下一层 */
+const badCls = 'border-red-400 bg-red-50'
+
+/** 全空的子对象不落进模型：`hardware: {cpu: ''}` 会以空串出现在导出的 YAML 里 */
+function dropEmpty<T extends Record<string, unknown>>(o: T | undefined): T | undefined {
+  if (!o) return undefined
+  const kept = Object.entries(o).filter(([, v]) => typeof v === 'string' && v.trim() !== '')
+  return kept.length ? (Object.fromEntries(kept) as T) : undefined
+}
+
+/** Select 的「清空」项：Radix 不接受空串作为 item value，只能用一个不会被设备名占用的哨兵 */
+const NONE = '__none__'
+
+/**
+ * 除管理网之外的平面。管理网地址在设备卡第三行有独立输入框（对应 Device.mgmtIp），
+ * 不再在多平面里重复一份——两个输入框写同一个字段，迟早会填出两个值。
+ */
+const PLANE_ADDRS: NetPlane[] = NET_PLANES.filter((p) => p !== 'mgmt')
+
+/**
+ * 需要标平面的交换机角色：接入层服务某一个平面。
+ * 汇聚（PSW）与核心（CSW）跨平面承载，给它们选一个平面是错的信息，
+ * 所以这两类不显示平面选择器，而不是显示出来让人随便挑。
+ */
+const PLANE_ROLES = ['ASW', 'OSW', 'OASW']
+
+// ———————————————— 通用 ————————————————
+
+function Section({ title, onAdd, children }: { title: string; onAdd?: () => void; children: React.ReactNode }) {
+  return (
+    <section className="border-border border-b p-3">
+      <div className="mb-2 flex items-center justify-between">
+        <h3 className="font-mono text-[11px] font-semibold tracking-widest text-slate-500 uppercase">{title}</h3>
+        {onAdd && (
+          <Button variant="ghost" size="sm" className="h-6 gap-1 px-2 text-xs" onClick={onAdd}>
+            <Plus className="h-3 w-3" /> 添加
+          </Button>
+        )}
+      </div>
+      <div className="space-y-2">{children}</div>
+    </section>
+  )
+}
+
+function YamlEditor({ project, setProject }: Omit<Props, 'activeTab'>) {
+  const [text, setText] = useState(() => projectToYaml(project))
+  const [issues, setIssues] = useState<ValidationIssue[]>([])
+  const [applied, setApplied] = useState(false)
+
+  useEffect(() => {
+    setText(projectToYaml(project))
+  }, [project])
+
+  const apply = () => {
+    const { project: parsed, issues } = parseProject(text)
+    setIssues(issues)
+    setApplied(false)
+    if (parsed) {
+      setProject(parsed)
+      setApplied(true)
+      setTimeout(() => setApplied(false), 1500)
+    }
+  }
+
+  return (
+    <div className="flex h-full flex-col p-3">
+      <div className="mb-2 flex items-center gap-2">
+        <Button size="sm" className="h-7 gap-1.5 text-xs" onClick={apply}>
+          {applied ? <Check className="h-3.5 w-3.5" /> : null}
+          {applied ? '已应用' : '应用 YAML'}
+        </Button>
+        <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" onClick={() => { setText(projectToYaml(project)); setIssues([]) }}>
+          <RefreshCw className="h-3 w-3" /> 放弃修改，从模型重载
+        </Button>
+      </div>
+      {issues.length > 0 && (
+        <div className="mb-2 max-h-32 space-y-1 overflow-auto rounded border border-red-200 bg-red-50 p-2">
+          {issues.map((i, idx) => (
+            <p key={idx} className={`font-mono text-[11px] ${i.level === 'error' ? 'text-red-600' : 'text-amber-600'}`}>
+              [{i.level === 'error' ? '错误' : '警告'}] {i.message}
+            </p>
+          ))}
+        </div>
+      )}
+      <Textarea
+        className="flex-1 resize-none font-mono text-xs leading-relaxed"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        spellCheck={false}
+      />
+    </div>
+  )
+}
+
+function SubPanel({ project, setProject, form }: Omit<Props, 'activeTab'> & { form: React.ReactNode }) {
+  return (
+    <Tabs defaultValue="form" className="flex h-full flex-col">
+      <div className="border-border border-b px-3 pt-2">
+        <TabsList className="w-full">
+          <TabsTrigger value="form" className="flex-1 font-mono text-xs">表单</TabsTrigger>
+          <TabsTrigger value="yaml" className="flex-1 font-mono text-xs">YAML</TabsTrigger>
+        </TabsList>
+      </div>
+      <TabsContent value="form" className="mt-0 flex-1 overflow-auto">
+        {form}
+      </TabsContent>
+      <TabsContent value="yaml" className="mt-0 flex-1 overflow-hidden">
+        <YamlEditor project={project} setProject={setProject} />
+      </TabsContent>
+    </Tabs>
+  )
+}
+
+// ———————————————— 网段规划 ————————————————
+
+/**
+ * 网段是项目级数据，不挂在设备卡里：
+ * 一台设备在多个平面各有地址，一个网段也可能被多台设备共用（M-LAG 对），
+ * 挂在任一设备下都会变成「另一台看不到」。
+ *
+ * 终结设备用下拉而不是自由输入：core 按主机名精确匹配（交换机名大小写有含义），
+ * 手填拼错就是一条 error，下拉从源头消掉拼写错。导入的台账里若有对不上的名字，
+ * 这里点名报出来，不静默清空——那是别人的规划数据，替人删掉比留着更糟。
+ *
+ * 已知限制：`terminatedBy` 只记一台代表设备，M-LAG 对里对端那台要自己写网关地址。
+ *
+ * 提示文案不点 LLD 表名：LLD 九张表（说明 / 设备上架规划 / 设备命名规范 / 服务器接线表 /
+ * 交换机接线表 / 服务器信息表 / 网络设备信息表 / 互联地址表 / 按角色设备明细）里没有
+ * 「网络规划表」这个名字。网段最终会体现在互联地址表与网络设备信息表的取数上，
+ * 但那是接线逻辑，写进表单提示只会随改动过期。
+ */
+function NetworksSection({ project, patch }: { project: Project; patch: (fn: (p: Project) => Project) => void }) {
+  const segments = project.networks ?? []
+  const deviceNames = project.devices.map((d) => d.name)
+
+  const update = (id: string, kv: Partial<NetworkSegment>) =>
+    patch((p) => ({ ...p, networks: (p.networks ?? []).map((s) => (s.id === id ? { ...s, ...kv } : s)) }))
+
+  const add = () =>
+    patch((p) => ({
+      ...p,
+      networks: [...(p.networks ?? []), { id: uid('net'), plane: 'mgmt' as NetPlane, cidr: '' }],
+    }))
+
+  return (
+    <Section title={`网段 ${segments.length}`} onAdd={add}>
+      {segments.length === 0 && (
+        <p className="text-muted-foreground font-mono text-[11px] leading-relaxed">
+          还没有网段。一个网段一行：平面、VLAN、CIDR、网关、由哪台设备终结。
+          按 IP 地址规划原表填，地址与网关推不出来的留空，不要编。
+        </p>
+      )}
+      {segments.map((s) => {
+        const cidrOk = !!s.cidr && !!parseIpCidr(s.cidr)
+        const gatewayBad = !!s.gateway && cidrOk && inCidr(s.gateway, s.cidr) === false
+        const orphan = !!s.terminatedBy && !deviceNames.includes(s.terminatedBy)
+        return (
+          <div key={s.id} className="border-border space-y-1.5 rounded border p-2">
+            <div className="flex items-center gap-1.5">
+              <Select value={s.plane} onValueChange={(v) => update(s.id, { plane: v as NetPlane })}>
+                <SelectTrigger className={`${inputCls} w-20`} title={NET_PLANE_LABEL[s.plane]}>
+                  {/* 触发器只显示平面代号：中文标签描述长（「管理网（融合结构含…）」），
+                      塞进 96px 会把同一行的 VLAN 与网段挤没。下拉里给全称。 */}
+                  <SelectValue>{s.plane}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {NET_PLANES.map((p) => (
+                    <SelectItem key={p} value={p} className="font-mono text-xs">
+                      {p} · {NET_PLANE_LABEL[p]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Input
+                className={`${inputCls} w-16`}
+                type="number"
+                value={s.vlan ?? ''}
+                placeholder="VLAN"
+                onChange={(e) => update(s.id, { vlan: e.target.value ? parseInt(e.target.value) : undefined })}
+              />
+              <Input
+                className={`${inputCls} flex-1 ${s.cidr && !cidrOk ? badCls : ''}`}
+                value={s.cidr}
+                placeholder="10.89.12.0/24"
+                onChange={(e) => update(s.id, { cidr: e.target.value })}
+              />
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 w-6 shrink-0 p-0 text-slate-400 hover:text-red-600"
+                onClick={() => patch((p) => ({ ...p, networks: (p.networks ?? []).filter((x) => x.id !== s.id) }))}
+              >
+                <Trash2 className="h-3 w-3" />
+              </Button>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Input
+                className={`${inputCls} w-28 ${gatewayBad ? badCls : ''}`}
+                value={s.gateway ?? ''}
+                placeholder="网关"
+                onChange={(e) => update(s.id, { gateway: e.target.value || undefined })}
+              />
+              <Input
+                className={`${inputCls} flex-1`}
+                value={s.usage ?? ''}
+                placeholder="用途（进 LLD）"
+                onChange={(e) => update(s.id, { usage: e.target.value || undefined })}
+              />
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Select
+                value={s.terminatedBy ?? NONE}
+                onValueChange={(v) => update(s.id, { terminatedBy: v === NONE ? undefined : v })}
+              >
+                <SelectTrigger className={`${inputCls} w-36`}><SelectValue placeholder="终结设备" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NONE} className="font-mono text-xs">未指定</SelectItem>
+                  {deviceNames.map((n) => (
+                    <SelectItem key={n} value={n} className="font-mono text-xs">{n}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Input
+                className={`${inputCls} flex-1`}
+                value={s.desc ?? ''}
+                placeholder="备注"
+                onChange={(e) => update(s.id, { desc: e.target.value || undefined })}
+              />
+            </div>
+            {s.cidr && !cidrOk && (
+              <p className="font-mono text-[10px] text-red-600">网段要写成 a.b.c.d/n（掩码 0–32）</p>
+            )}
+            {gatewayBad && (
+              <p className="font-mono text-[10px] text-red-600">网关 {s.gateway} 不在 {s.cidr} 内</p>
+            )}
+            {orphan && (
+              <p className="font-mono text-[10px] text-amber-600">
+                终结设备「{s.terminatedBy}」不在本项目设备清单（按主机名精确匹配，大小写敏感）
+              </p>
+            )}
+          </div>
+        )
+      })}
+    </Section>
+  )
+}
+
+// ———————————————— 项目 ————————————————
+
+function ProjectForm({ project, setProject }: Omit<Props, 'activeTab'>) {
+  const patch = (fn: (p: Project) => Project) => setProject(fn(project))
+
+  return (
+    <div>
+      <Section title="项目信息">
+        <Input
+          className={inputCls}
+          value={project.name}
+          onChange={(e) => patch((p) => ({ ...p, name: e.target.value }))}
+          placeholder="项目名称"
+        />
+        <p className="text-muted-foreground font-mono text-[11px] leading-relaxed">
+          项目名称会显示在拓扑图、上架图、连线表和配置脚本的标题中。
+        </p>
+        {/* 网络结构是 VLAN 集合的判据，缺了就只能报缺口——不按角色名猜 */}
+        <Select
+          value={project.structure ?? NONE}
+          onValueChange={(v) => patch((p) => ({ ...p, structure: v === NONE ? undefined : (v as NetworkStructure) }))}
+        >
+          <SelectTrigger className={`${inputCls} w-full`}>
+            <SelectValue placeholder="网络结构（未指定）" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={NONE} className="font-mono text-xs">未指定</SelectItem>
+            {NETWORK_STRUCTURES.map((s) => (
+              <SelectItem key={s} value={s} className="font-mono text-xs">
+                {STRUCTURE_LABEL[s]}（{s}）
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p className="text-muted-foreground font-mono text-[11px] leading-relaxed">
+          结构决定 VLAN 组织：三网分离时管理网接入交换机只有 89/91，融合才带业务与存储 VLAN。
+        </p>
+      </Section>
+
+      <Section
+        title={`Region ${project.regions.length}`}
+        onAdd={() =>
+          patch((p) => ({
+            ...p,
+            regions: [...p.regions, { id: uid('region'), name: `Region-${p.regions.length + 1}` }],
+          }))
+        }
+      >
+        {project.regions.map((r) => (
+          <div key={r.id} className="flex items-center gap-1.5">
+            <Input
+              className={`${inputCls} flex-1`}
+              value={r.name}
+              onChange={(e) => patch((p) => ({ ...p, regions: p.regions.map((x) => (x.id === r.id ? { ...x, name: e.target.value } : x)) }))}
+              placeholder="Region 名称"
+            />
+            <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-slate-400 hover:text-red-600"
+              onClick={() => patch((p) => ({ ...p, regions: p.regions.filter((x) => x.id !== r.id) }))}>
+              <Trash2 className="h-3 w-3" />
+            </Button>
+          </div>
+        ))}
+      </Section>
+
+      <Section
+        title={`AZ ${project.azs.length}`}
+        onAdd={() =>
+          patch((p) => ({
+            ...p,
+            azs: [...p.azs, { id: uid('az'), name: `AZ-${p.azs.length + 1}`, region: p.regions[0]?.id ?? '' }],
+          }))
+        }
+      >
+        {project.azs.map((az) => (
+          <div key={az.id} className="flex items-center gap-1.5">
+            <Input
+              className={`${inputCls} flex-1`}
+              value={az.name}
+              onChange={(e) => patch((p) => ({ ...p, azs: p.azs.map((x) => (x.id === az.id ? { ...x, name: e.target.value } : x)) }))}
+              placeholder="AZ 名称"
+            />
+            <Select value={az.region} onValueChange={(v) => patch((p) => ({ ...p, azs: p.azs.map((x) => (x.id === az.id ? { ...x, region: v } : x)) }))}>
+              <SelectTrigger className={`${inputCls} w-28`}><SelectValue placeholder="Region" /></SelectTrigger>
+              <SelectContent>
+                {project.regions.map((r) => (
+                  <SelectItem key={r.id} value={r.id} className="font-mono text-xs">{r.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-slate-400 hover:text-red-600"
+              onClick={() => patch((p) => ({ ...p, azs: p.azs.filter((x) => x.id !== az.id) }))}>
+              <Trash2 className="h-3 w-3" />
+            </Button>
+          </div>
+        ))}
+      </Section>
+
+      <NetworksSection project={project} patch={patch} />
+    </div>
+  )
+}
+
+// ———————————————— 拓扑 ————————————————
+
+function TopologyForm() {
+  return (
+    <div className="p-4">
+      <p className="text-muted-foreground font-mono text-xs leading-relaxed">
+        拓扑图根据「上架图」中的设备与「连线表」中的链路自动生成。
+        <br /><br />
+        在中间画布中可以拖拽节点调整位置、Shift+拖拽创建连线、滚轮缩放、点击节点查看关联链路。
+      </p>
+    </div>
+  )
+}
+
+// ———————————————— 上架图（机柜 + 设备） ————————————————
+
+type DeviceCategoryId = 'switch' | 'server' | 'security' | 'other'
+
+/** 新增设备的默认名前缀。服务器主机名必须全小写，所以不能再用 DEV-n。 */
+function defaultDeviceName(type: Device['type'], n: number): string {
+  switch (type) {
+    case 'server':
+      return `srv-${n}`
+    case 'switch':
+      return `sw-${n}`
+    case 'firewall':
+      return `fw-${n}`
+    default:
+      return `dev-${n}`
+  }
+}
+
+function RackForm({ project, setProject }: Omit<Props, 'activeTab'>) {
+  const patch = (fn: (p: Project) => Project) => setProject(fn(project))
+  const [deviceCategory, setDeviceCategory] = useState<DeviceCategoryId>('switch')
+  // 最近一次被拒绝的落位尝试。表单即时写回、没有「保存」按钮，
+  // 若只是拒绝写入而不说明，用户看到的就只是「输进去的数自己弹回去了」。
+  const [notice, setNotice] = useState('')
+
+  const updateDevice = (id: string, kv: Partial<Device>) =>
+    patch((p) => ({ ...p, devices: p.devices.map((d) => (d.id === id ? { ...d, ...kv } : d)) }))
+
+  /**
+   * 机柜 / U 位 / 高度的唯一写入口：先判定放不放得下，再决定是否落库。
+   *
+   * 为什么不在「导出/生成配置」时才拦：那是最后一道，用户已经按错的上架图干完了活。
+   * 上架图按 rack id 取设备、按 u 画方块，重叠只会画成两块叠在一起，
+   * 少一台设备只会显示一块空白——界面上看不出任何异常，必须在录入时就挡住。
+   */
+  /**
+   * 与 commitSlot 同一入口，但允许换 U：型号从 1U 换成 2U 时当前位置往往放不下，
+   * 直接拒绝等于「换个高型号就换不了」，所以这里退到最低空位并说明（不静默挪）。
+   */
+  const commitSlot = (
+    d: Device,
+    kv: { rack?: string; u?: number; height?: number },
+    extra: Partial<Device> = {},
+    relocate = false,
+  ) => {
+    const rackId = kv.rack ?? d.rack
+    const u = kv.u ?? d.u
+    const height = kv.height ?? d.height
+    const rack = project.racks.find((r) => r.id === rackId)
+    if (!rack) {
+      setNotice(`设备 ${d.name} 还没有机柜：先建机柜，再选柜与 U 位`)
+      return
+    }
+    if (!Number.isInteger(u) || u < 1 || !Number.isInteger(height) || height < 1) {
+      setNotice(`U 位与高度都必须是正整数（收到 U${u} / ${height}U），未保存`)
+      return
+    }
+    if (u + height - 1 > rack.units) {
+      setNotice(`U${u} 起 ${height}U 超出机柜 ${rack.name} 的 ${rack.units}U，未保存`)
+      return
+    }
+    const occupant = findOccupant(project, rackId, u, height, d.id)
+    if (occupant) {
+      if (relocate) {
+        const res = placeDevice(project, rackId, height, d.id, u)
+        if (res.ok) {
+          setNotice(`机柜 ${rack.name} 的 U${u} 已被 ${occupant.name} 占用，已放到 U${res.u}`)
+          updateDevice(d.id, { ...extra, rack: rackId, u: res.u, height })
+          return
+        }
+      }
+      const span = height > 1 ? `U${u}~U${u + height - 1}` : `U${u}`
+      setNotice(`机柜 ${rack.name} 的 ${span} 已被 ${occupant.name} 占用，未保存`)
+      return
+    }
+    setNotice('')
+    updateDevice(d.id, { ...extra, rack: rackId, u, height })
+  }
+
+  /** 换机柜：U 位可能被别人占了，按「留在原 U → 退到最低空位」给一个结论并说明，不静默挪 */
+  const changeRack = (d: Device, rackId: string) => {
+    const target = project.racks.find((r) => r.id === rackId)
+    if (!target) return
+    const res = placeDevice(project, rackId, d.height, d.id, d.u)
+    if (!res.ok) {
+      setNotice(
+        res.reason === 'no-room'
+          ? `机柜 ${target.name} 没有连续 ${d.height}U 空位，未切换`
+          : `机柜 ${rackId} 不存在，未切换`,
+      )
+      return
+    }
+    if (res.moved) {
+      setNotice(`机柜 ${target.name} 的 U${d.u} 已被 ${res.occupant ?? '其他设备'} 占用，已放到 U${res.u}`)
+    } else {
+      setNotice('')
+    }
+    updateDevice(d.id, { rack: rackId, u: res.u })
+  }
+
+  const currentCategory = DEVICE_CATEGORIES.find((c) => c.id === deviceCategory) ?? DEVICE_CATEGORIES[0]
+  const categoryDevices = project.devices.filter((d) => getCategoryByType(d.type).id === deviceCategory)
+
+  const addDevice = () => {
+    // 先找第一个放得下 1U 的机柜：新增设备落在 U1 必然与上一台撞，
+    // 早先的默认值就是 U1，于是每加一台都重叠一层，上架图上后画的把先画的盖住。
+    let target: { rackId: string; u: number } | undefined
+    for (const r of project.racks) {
+      const res = placeDevice(project, r.id, 1)
+      if (res.ok) {
+        target = { rackId: r.id, u: res.u }
+        break
+      }
+    }
+    if (!target) {
+      setNotice(
+        project.racks.length === 0
+          ? '还没有机柜：设备要落在具体机柜的具体 U 位上，先建机柜'
+          : '所有机柜都没有空余 U 位：先加机柜或加大机柜 U 数',
+      )
+      return
+    }
+    setNotice('')
+    patch((p) => ({
+      ...p,
+      devices: [
+        ...p.devices,
+        {
+          id: uid('dev'),
+          name: defaultDeviceName(currentCategory.type, p.devices.length + 1),
+          type: currentCategory.type,
+          model: '',
+          rack: target.rackId,
+          u: target.u,
+          height: 1,
+        },
+      ],
+    }))
+  }
+
+  return (
+    <div>
+      <Section
+        title={`机柜 ${project.racks.length}`}
+        onAdd={() => {
+          const id = `R${String(project.racks.length + 1).padStart(2, '0')}`
+          patch((p) => ({ ...p, racks: [...p.racks, { id: uid('rack'), name: id, units: 42, az: p.azs[0]?.id ?? '' }] }))
+        }}
+      >
+        {project.racks.map((r) => (
+          <div key={r.id} className="border-border space-y-1.5 rounded border p-2">
+            <div className="flex items-center gap-1.5">
+              <Input
+                className={`${inputCls} w-16`}
+                value={r.name}
+                onChange={(e) => patch((p) => ({ ...p, racks: p.racks.map((x) => (x.id === r.id ? { ...x, name: e.target.value } : x)) }))}
+                placeholder="机柜名"
+              />
+              <Select value={r.az} onValueChange={(v) => patch((p) => ({ ...p, racks: p.racks.map((x) => (x.id === r.id ? { ...x, az: v } : x)) }))}>
+                <SelectTrigger className={`${inputCls} w-20`}><SelectValue placeholder="AZ" /></SelectTrigger>
+                <SelectContent>
+                  {project.azs.map((az) => (
+                    <SelectItem key={az.id} value={az.id} className="font-mono text-xs">{az.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Input
+                className={`${inputCls} w-14`}
+                type="number"
+                value={r.units}
+                onChange={(e) => {
+                  const next = parseInt(e.target.value) || 42
+                  // 缩容到设备顶部以下 = 设备被挤出柜外，上架图会画到框外、校验报 error。
+                  // 与 U 位重叠同一类：先挡住，别等导出才发现
+                  const top = Math.max(0, ...project.devices.filter((d) => d.rack === r.id).map((d) => d.u + d.height - 1))
+                  if (next < top) {
+                    setNotice(`机柜 ${r.name} 的设备已占到 U${top}，不能缩到 ${next}U，未保存`)
+                    return
+                  }
+                  patch((p) => ({ ...p, racks: p.racks.map((x) => (x.id === r.id ? { ...x, units: next } : x)) }))
+                }}
+                placeholder="U 数"
+              />
+              <span className="text-muted-foreground font-mono text-[10px]">U</span>
+              <Button variant="ghost" size="sm" className="ml-auto h-6 w-6 p-0 text-slate-400 hover:text-red-600"
+                onClick={() => {
+                  // 设备的 rack 指向被删的 id 就会从所有机柜里消失（上架图按 id 取设备）。
+                  // 这里把设备改成「未分配」而不是保留死 id：上架图的「未分配」区会点名它们，
+                  // 用户看得见「我这两台服务器没柜子」，而不是以为数据丢了。
+                  const orphans = project.devices.filter((d) => d.rack === r.id)
+                  patch((p) => ({
+                    ...p,
+                    racks: p.racks.filter((x) => x.id !== r.id),
+                    devices: p.devices.map((d) => (d.rack === r.id ? { ...d, rack: '' } : d)),
+                  }))
+                  setNotice(
+                    orphans.length > 0
+                      ? `机柜 ${r.name} 已删除：${orphans.length} 台设备（${orphans.map((d) => d.name).join('、')}）改为未分配机柜，需重新选柜与 U 位`
+                      : '',
+                  )
+                }}>
+                <Trash2 className="h-3 w-3" />
+              </Button>
+            </div>
+            {/* 机房与房间挂机柜：同一机柜里的设备必然同房间，逐台填会漂移 */}
+            <div className="flex items-center gap-1.5">
+              <Input
+                className={`${inputCls} flex-1`}
+                value={r.datacenter ?? ''}
+                onChange={(e) => patch((p) => ({ ...p, racks: p.racks.map((x) => (x.id === r.id ? { ...x, datacenter: e.target.value || undefined } : x)) }))}
+                placeholder="机房（如 中卫 A 楼）"
+              />
+              <Input
+                className={`${inputCls} flex-1`}
+                value={r.room ?? ''}
+                onChange={(e) => patch((p) => ({ ...p, racks: p.racks.map((x) => (x.id === r.id ? { ...x, room: e.target.value || undefined } : x)) }))}
+                placeholder="房间号（如 A-201）"
+              />
+            </div>
+          </div>
+        ))}
+      </Section>
+
+      <Section title="设备">
+        {notice && (
+          <div className="border-destructive/40 bg-destructive/10 text-destructive rounded border px-2 py-1.5 font-mono text-[11px] leading-relaxed">
+            {notice}
+          </div>
+        )}
+        <Tabs value={deviceCategory} onValueChange={(v) => setDeviceCategory(v as DeviceCategoryId)}>
+          <TabsList className="grid w-full grid-cols-4">
+            {DEVICE_CATEGORIES.map((c) => (
+              <TabsTrigger key={c.id} value={c.id} className="font-mono text-xs">
+                {c.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+
+        <div className="flex items-center justify-between">
+          <span className="text-muted-foreground font-mono text-[11px]">
+            {currentCategory.label} {categoryDevices.length} 台
+          </span>
+          <Button variant="ghost" size="sm" className="h-6 gap-1 px-2 text-xs" onClick={addDevice}>
+            <Plus className="h-3 w-3" /> 添加{currentCategory.label}
+          </Button>
+        </div>
+
+        {categoryDevices.length === 0 ? (
+          <p className="text-muted-foreground py-4 text-center font-mono text-xs">暂无{currentCategory.label}设备</p>
+        ) : (
+          categoryDevices.map((d) => (
+            <DeviceCard
+              key={d.id}
+              device={d}
+              project={project}
+              onChange={(kv) => updateDevice(d.id, kv)}
+              onSlotChange={(kv, extra, relocate) => commitSlot(d, kv, extra, relocate)}
+              onRackChange={(rackId) => changeRack(d, rackId)}
+              onDelete={() => patch((p) => ({ ...p, devices: p.devices.filter((x) => x.id !== d.id) }))}
+            />
+          ))
+        )}
+      </Section>
+    </div>
+  )
+}
+
+function DeviceCard({ device, project, onChange, onSlotChange, onRackChange, onDelete }: {
+  device: Device
+  project: Project
+  onChange: (kv: Partial<Device>) => void
+  onSlotChange: (kv: { u?: number; height?: number }, extra?: Partial<Device>, relocate?: boolean) => void
+  onRackChange: (rackId: string) => void
+  onDelete: () => void
+}) {
+  const category = getCategoryByType(device.type)
+  const [vendor, setVendor] = useState<string>('')
+  const [ledgerOpen, setLedgerOpen] = useState(false)
+  // U 位与高度用草稿：每敲一个键就写回会在多位数上打架——输入「12」时先写进 1，
+  // 若 U1 已被占就被拒、输入框弹回原值，再敲 2 变成「102」。改成失焦/回车提交一次。
+  const [uDraft, setUDraft] = useState<string | null>(null)
+  const [hDraft, setHDraft] = useState<string | null>(null)
+
+  // 厂商下拉：本地刚改过的优先；否则按 device.vendor（可能是模板 id 或中文名）回填
+  const currentVendor = useMemo(() => {
+    return (
+      (vendor ? category.vendors.find((v) => v.vendor === vendor) : findVendorOption(category, device.vendor)) ??
+      category.vendors[0]
+    )
+  }, [category, vendor, device.vendor])
+
+  const currentRole = useMemo(() => findRoleOption(category, device.role), [category, device.role])
+
+  // 型号库跟着当前厂商走；vendorId 与中文名都支持
+  const models = useMemo(
+    () => modelsOf(device.type, currentVendor?.vendorId ?? currentVendor?.vendor),
+    [device.type, currentVendor],
+  )
+  const modelInLibrary = models.some((m) => m.model === device.model)
+
+  const handleCategoryChange = (categoryId: string) => {
+    const cat = DEVICE_CATEGORIES.find((c) => c.id === categoryId)
+    if (!cat) return
+    setVendor('')
+    // 换类目后原厂商与角色都可能不属于新类目，一并清掉，避免下拉显示与落库值不一致；
+    // 平面与下挂用途只对交换机成立，换走就清，否则会在服务器上留一条无意义的 warnings
+    onChange({ type: cat.type, model: '', vendor: undefined, role: undefined, plane: undefined, aswKind: undefined })
+  }
+
+  const handleVendorChange = (label: string) => {
+    setVendor(label)
+    // 必须落到 device.vendor，否则配置生成会静默按华为出语法
+    const opt = category.vendors.find((v) => v.vendor === label)
+    onChange({ vendor: opt?.vendorId ?? label, model: '' })
+  }
+
+  const applyModel = (model: string, height?: number) => {
+    // 型号带高度：1U 换 2U 常常在原地放不下，走落位入口让它给出「放到哪、为什么」，
+    // 而不是先写进数据再让上架图去重叠
+    if (!height || height === device.height) {
+      onChange({ model })
+      return
+    }
+    onSlotChange({ height }, { model }, true)
+  }
+
+  const handleNameChange = (raw: string) => {
+    // 服务器主机名必须全小写：输入即归一（用户看得见），不是事后静默改名
+    onChange({ name: device.type === 'server' ? asHostnameInput(raw) : raw })
+  }
+
+  // ———— 台账：硬件 / 带外 / 多平面地址 ————
+  // 管理 IP 有两个字段（历史 mgmtIp 与 ips.mgmt），校验规则是「同时出现且不同即 error」。
+  // 表单只认一个输入框：写 mgmtIp 时顺手把 ips.mgmt 摘掉，避免同一个人在两处填出两个值。
+  const mgmtAddr = device.mgmtIp ?? device.ips?.mgmt ?? ''
+  const setMgmtAddr = (v: string) => {
+    const { mgmt: _dropped, ...rest } = device.ips ?? {}
+    onChange({ mgmtIp: v || undefined, ips: Object.keys(rest).length ? rest : undefined })
+  }
+  const setPlaneAddr = (plane: NetPlane, v: string) => {
+    const next = { ...(device.ips ?? {}) }
+    if (v) next[plane] = v
+    else delete next[plane]
+    onChange({ ips: Object.keys(next).length ? next : undefined })
+  }
+  const setHardware = (kv: Partial<NonNullable<Device['hardware']>>) =>
+    onChange({ hardware: dropEmpty({ ...device.hardware, ...kv }) })
+  const setBmc = (kv: Partial<NonNullable<Device['bmc']>>) =>
+    onChange({ bmc: dropEmpty({ ...device.bmc, ...kv }) })
+
+  const hasHardwareColumns = device.type === 'server' || device.type === 'storage'
+  const ledgerFilled = [
+    device.sn,
+    device.hardware?.cpu,
+    device.hardware?.memory,
+    device.hardware?.systemDisk,
+    device.hardware?.dataDisk,
+    device.bmc?.ip,
+    device.bmc?.user,
+    device.bmc?.password,
+    device.bmc?.biosPassword,
+    ...PLANE_ADDRS.map((p) => device.ips?.[p]),
+  ].filter((v) => typeof v === 'string' && v.trim() !== '').length
+
+  return (
+    <div className="border-border space-y-2 rounded border p-2">
+      {/* 第一行：设备类型、厂商、型号 */}
+      <div className="flex items-center gap-1.5">
+        <Select value={category.id} onValueChange={handleCategoryChange}>
+          <SelectTrigger className={`${inputCls} w-20`}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {DEVICE_CATEGORIES.map((c) => (
+              <SelectItem key={c.id} value={c.id} className="font-mono text-xs">{c.label}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select value={currentVendor?.vendor ?? ''} onValueChange={handleVendorChange}>
+          <SelectTrigger className={`${inputCls} w-20`}><SelectValue placeholder="厂商" /></SelectTrigger>
+          <SelectContent>
+            {category.vendors.map((v) => (
+              <SelectItem key={v.vendor} value={v.vendor} className="font-mono text-xs">{v.vendor}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <ModelPicker
+          className="flex-1"
+          models={models}
+          value={device.model}
+          onChange={applyModel}
+          placeholder="型号"
+        />
+        <Button variant="ghost" size="sm" className="h-6 w-6 shrink-0 p-0 text-slate-400 hover:text-red-600" onClick={onDelete}>
+          <Trash2 className="h-3 w-3" />
+        </Button>
+      </div>
+
+      {/* 第二行：设备名称、角色 */}
+      <div className="flex items-center gap-1.5">
+        <Input
+          className={`${inputCls} flex-1`}
+          value={device.name}
+          placeholder={device.type === 'server' ? '主机名（全小写）' : '设备名称'}
+          onChange={(e) => handleNameChange(e.target.value)}
+          onBlur={() => {
+            // 离开输入框时做一次完整规整（去尾部连字符、压重复连字符），脏值不留在模型里
+            if (device.type !== 'server') return
+            const fixed = normalizeServerHostname(device.name)
+            if (fixed && fixed !== device.name) onChange({ name: fixed })
+          }}
+        />
+        <Select
+          value={device.role ?? ''}
+          // 角色不再是 ASW 时清掉下挂用途：留着会导出「PSW + compute」这种自相矛盾的数据
+          onValueChange={(v) => onChange({ role: v, ...(v === 'ASW' ? {} : { aswKind: undefined }) })}
+        >
+          <SelectTrigger
+            className={`${inputCls} w-44`}
+            title={currentRole ? `${currentRole.id} ${currentRole.label}` : '设备角色'}
+          >
+            <SelectValue placeholder="角色" />
+          </SelectTrigger>
+          <SelectContent>
+            {category.roles.map((r) => (
+              <SelectItem key={r.id} value={r.id} className="font-mono text-xs">
+                {r.id} {r.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      {/* 角色说明 + 型号来源提示 */}
+      {(currentRole || (device.model && !modelInLibrary)) && (
+        <p className="text-muted-foreground font-mono text-[10px] leading-relaxed">
+          {currentRole ? `${currentRole.id} · ${currentRole.desc ?? currentRole.label}` : ''}
+          {currentRole?.switchConfigured === false
+            ? ' · 暂无交换机默认配置归属规则，生成配置前需按项目补充'
+            : ''}
+          {device.model && !modelInLibrary
+            ? `${currentRole ? ' · ' : ''}型号 ${device.model} 不在该厂商预置库，按手填处理`
+            : ''}
+        </p>
+      )}
+
+      {/* 第三行：机柜、U 位、高度、管理 IP */}
+      <div className="flex items-center gap-1.5">
+        <Select value={device.rack} onValueChange={onRackChange}>
+          <SelectTrigger className={`${inputCls} w-20`}><SelectValue placeholder="未选机柜" /></SelectTrigger>
+          <SelectContent>
+            {project.racks.map((r) => (
+              <SelectItem key={r.id} value={r.id} className="font-mono text-xs">{r.name}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Input
+          className={`${inputCls} w-14`}
+          type="number"
+          value={uDraft ?? String(device.u)}
+          placeholder="U 位"
+          title="起始 U 位（从机柜底部数）；失焦或回车时校验是否被占用"
+          onChange={(e) => setUDraft(e.target.value)}
+          onBlur={(e) => {
+            // 读 currentTarget 而不是读 uDraft：草稿是 state，同一帧里改完就失焦时
+            // 闭包里还是旧值，会静默不提交（人手动操作碰不到，但脚本/自动化一定踩）
+            const raw = e.currentTarget.value
+            setUDraft(null)
+            if (raw.trim() === '' || Number(raw) === device.u) return
+            onSlotChange({ u: Number(raw) })
+          }}
+          onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
+        />
+        <Input
+          className={`${inputCls} w-14`}
+          type="number"
+          value={hDraft ?? String(device.height)}
+          placeholder="高"
+          title="占用 U 数"
+          onChange={(e) => setHDraft(e.target.value)}
+          onBlur={(e) => {
+            const raw = e.currentTarget.value
+            setHDraft(null)
+            if (raw.trim() === '' || Number(raw) === device.height) return
+            onSlotChange({ height: Number(raw) })
+          }}
+          onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
+        />
+        <Input className={`${inputCls} flex-1 ${mgmtAddr && !parseIpv4(mgmtAddr) ? badCls : ''}`} value={mgmtAddr} placeholder="管理 IP"
+          onChange={(e) => setMgmtAddr(e.target.value)} />
+      </div>
+
+      {/* 交换机：平面与下挂用途。这两项决定 VLAN 集合，缺了后续派生意图只能报缺口，不能猜 */}
+      {device.type === 'switch' && (
+        <div className="flex items-center gap-1.5">
+          {PLANE_ROLES.includes(device.role ?? '') ? (
+            <Select
+              value={device.plane ?? NONE}
+              onValueChange={(v) => onChange({ plane: v === NONE ? undefined : (v as NetPlane) })}
+            >
+              <SelectTrigger className={`${inputCls} w-32`} title="交换机服务的网络平面">
+                <SelectValue placeholder="平面">{device.plane ?? '未标平面'}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NONE} className="font-mono text-xs">未标平面</SelectItem>
+                {NET_PLANES.map((p) => (
+                  <SelectItem key={p} value={p} className="font-mono text-xs">
+                    {p} · {NET_PLANE_LABEL[p]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <span className="text-muted-foreground font-mono text-[10px]">汇聚/核心跨平面承载，不标平面</span>
+          )}
+          {device.role === 'ASW' && (
+            <Select
+              value={device.aswKind ?? NONE}
+              onValueChange={(v) => onChange({ aswKind: v === NONE ? undefined : (v as AswKind) })}
+            >
+              <SelectTrigger className={`${inputCls} flex-1`} title="接入交换机下挂用途（决定 VLAN 集合）">
+                <SelectValue placeholder="下挂用途">{device.aswKind ?? '未标用途'}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NONE} className="font-mono text-xs">未标用途</SelectItem>
+                {ASW_KINDS.map((k) => (
+                  <SelectItem key={k} value={k} className="font-mono text-xs">{ASW_KIND_LABEL[k]}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </div>
+      )}
+
+      {/* 第四行：台账折叠区。默认收起——真实项目几十台设备，全展开会把右侧面板拉成一条长卷 */}
+      <button
+        type="button"
+        onClick={() => setLedgerOpen((v) => !v)}
+        className="text-muted-foreground flex w-full items-center gap-1 border-t border-dashed border-border pt-1.5 font-mono text-[10px] hover:text-primary"
+      >
+        {ledgerOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+        <span>台账 · 带外 · 多平面</span>
+        <span className="ml-auto">{ledgerFilled > 0 ? `${ledgerFilled} 项已填` : '未填'}</span>
+      </button>
+
+      {ledgerOpen && (
+        <div className="space-y-1.5">
+          <Input className={`${inputCls} w-full`} value={device.sn ?? ''} placeholder="SN 序列号"
+            onChange={(e) => onChange({ sn: e.target.value || undefined })} />
+
+          {hasHardwareColumns && (
+            <>
+              <div className="flex items-center gap-1.5">
+                <Input className={`${inputCls} flex-1`} value={device.hardware?.cpu ?? ''} placeholder="CPU"
+                  onChange={(e) => setHardware({ cpu: e.target.value })} />
+                <Input className={`${inputCls} w-24`} value={device.hardware?.memory ?? ''} placeholder="内存"
+                  onChange={(e) => setHardware({ memory: e.target.value })} />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Input className={`${inputCls} flex-1`} value={device.hardware?.systemDisk ?? ''} placeholder="系统盘"
+                  onChange={(e) => setHardware({ systemDisk: e.target.value })} />
+                <Input className={`${inputCls} flex-1`} value={device.hardware?.dataDisk ?? ''} placeholder="数据盘"
+                  onChange={(e) => setHardware({ dataDisk: e.target.value })} />
+              </div>
+            </>
+          )}
+
+          <div className="flex items-center gap-1.5">
+            <Input className={`${inputCls} flex-1 ${device.bmc?.ip && !parseIpv4(device.bmc.ip) ? badCls : ''}`}
+              value={device.bmc?.ip ?? ''} placeholder="BMC/IPMI 地址"
+              onChange={(e) => setBmc({ ip: e.target.value })} />
+            <Input className={`${inputCls} w-24`} value={device.bmc?.user ?? ''} placeholder="用户名"
+              onChange={(e) => setBmc({ user: e.target.value })} />
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Input className={`${inputCls} flex-1`} value={device.bmc?.password ?? ''} placeholder="BMC 密码"
+              onChange={(e) => setBmc({ password: e.target.value })} />
+            <Input className={`${inputCls} flex-1`} value={device.bmc?.biosPassword ?? ''} placeholder="BIOS 密码"
+              onChange={(e) => setBmc({ biosPassword: e.target.value })} />
+          </div>
+
+          {PLANE_ADDRS.map((plane) => {
+            const value = device.ips?.[plane] ?? ''
+            return (
+              <div key={plane} className="flex items-center gap-1.5">
+                <span className="text-muted-foreground w-16 shrink-0 font-mono text-[10px]">{plane}</span>
+                <Input
+                  className={`${inputCls} flex-1 ${value && !parseIpv4(value) ? badCls : ''}`}
+                  value={value}
+                  placeholder={NET_PLANE_LABEL[plane]}
+                  onChange={(e) => setPlaneAddr(plane, e.target.value)}
+                />
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ———————————————— 连线表 ————————————————
+
+function LinksForm({ project, setProject }: Omit<Props, 'activeTab'>) {
+  const patch = (fn: (p: Project) => Project) => setProject(fn(project))
+  const updateLink = (id: string, kv: Partial<Link>) =>
+    patch((p) => ({ ...p, links: p.links.map((l) => (l.id === id ? { ...l, ...kv } : l)) }))
+
+  return (
+    <div>
+      <Section
+        title={`链路 ${project.links.length}`}
+        onAdd={() =>
+          patch((p) => ({
+            ...p,
+            links: [
+              ...p.links,
+              { id: uid('lk'), a: { device: p.devices[0]?.id ?? '', port: '' }, b: { device: p.devices[1]?.id ?? '', port: '' }, media: 'DAC' },
+            ],
+          }))
+        }
+      >
+        {project.links.map((lk) => (
+          <div key={lk.id} className="border-border space-y-1.5 rounded border p-2">
+            <div className="flex items-center gap-1.5">
+              <Select value={lk.a.device} onValueChange={(v) => updateLink(lk.id, { a: { ...lk.a, device: v } })}>
+                <SelectTrigger className={`${inputCls} flex-1`}><SelectValue placeholder="本端设备" /></SelectTrigger>
+                <SelectContent>
+                  {project.devices.map((d) => (
+                    <SelectItem key={d.id} value={d.id} className="font-mono text-xs">{d.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Input className={`${inputCls} w-24`} value={lk.a.port} placeholder="端口"
+                onChange={(e) => updateLink(lk.id, { a: { ...lk.a, port: e.target.value } })} />
+              <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-slate-400 hover:text-red-600"
+                onClick={() => patch((p) => ({ ...p, links: p.links.filter((x) => x.id !== lk.id) }))}>
+                <Trash2 className="h-3 w-3" />
+              </Button>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Select value={lk.b.device} onValueChange={(v) => updateLink(lk.id, { b: { ...lk.b, device: v } })}>
+                <SelectTrigger className={`${inputCls} flex-1`}><SelectValue placeholder="对端设备" /></SelectTrigger>
+                <SelectContent>
+                  {project.devices.map((d) => (
+                    <SelectItem key={d.id} value={d.id} className="font-mono text-xs">{d.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Input className={`${inputCls} w-24`} value={lk.b.port} placeholder="端口"
+                onChange={(e) => updateLink(lk.id, { b: { ...lk.b, port: e.target.value } })} />
+            </div>
+            <div className="flex items-center gap-1.5">
+              {/* 介质决定接线表的「线缆类型」，进而决定辅材统计按哪种线算钱。
+                  候选值取自 core 的线缆目录：目录里没有的写法（CAT6A、超六类）不提示，
+                  填了会在校验里报「不在线缆目录内」 */}
+              <Input className={`${inputCls} w-24 shrink-0`} value={lk.media} placeholder="介质"
+                list={`media-${lk.id}`}
+                title="介质（MPO-OM3 / MMF-OM3 / SMF-OS2 / CAT6 / CAT5E / DAC / AOC）决定接线表的线缆类型"
+                onChange={(e) => updateLink(lk.id, { media: e.target.value })} />
+              <datalist id={`media-${lk.id}`}>
+                {MEDIA_HINTS.map((m) => <option key={m} value={m} />)}
+              </datalist>
+              {/* 长度只录现场实测值：U 位算出来的是直线距离，绕桥架常差一倍，
+                  按位置估一个数会让施工按错的长度备线 */}
+              <Input className={`${inputCls} w-20 shrink-0`} type="number" step="0.5" min="0.5" max="10000"
+                value={lk.lengthM ?? ''} placeholder="长度"
+                title="线缆长度（米）：领料与验收用，只填现场实测值；留空则接线表写 <待补充>"
+                onChange={(e) => updateLink(lk.id, { lengthM: e.target.value ? Number(e.target.value) : undefined })} />
+              {/* VLAN 不进交付接线表（一条 bond 承载多个 VLAN，单值写不下），
+                  但它是配置生成的输入：端口 pvid 与交换机 VLAN 集合都从这里来 */}
+              <Input className={`${inputCls} w-16`} type="number" value={lk.vlan ?? ''} placeholder="VLAN"
+                title="access VLAN：决定该端口 pvid 并参与交换机 VLAN 集合推导；交付接线表不列 VLAN"
+                onChange={(e) => updateLink(lk.id, { vlan: e.target.value ? parseInt(e.target.value) : undefined })} />
+              <Input className={`${inputCls} flex-1`} value={lk.desc ?? ''} placeholder="链路说明"
+                onChange={(e) => updateLink(lk.id, { desc: e.target.value || undefined })} />
+            </div>
+          </div>
+        ))}
+      </Section>
+    </div>
+  )
+}
+
+// ———————————————— 配置脚本 ————————————————
+
+function ConfigForm() {
+  return (
+    <div className="p-4">
+      <p className="text-muted-foreground font-mono text-xs leading-relaxed">
+        中间区域提供链路配置、单台设备意图和地址池 + 设备组批量规划三个通道。
+        <br /><br />
+        五厂商均可生成设备级配置；最佳实践基线可编辑且显式值优先，IP、端口、口令等未建模参数标注「待补充」。
+      </p>
+    </div>
+  )
+}
+
+// ———————————————— 主面板 ————————————————
+
+export default function EditorPanel({ project, setProject, activeTab }: Props) {
+  const form = (() => {
+    switch (activeTab) {
+      case 'project':
+        return <ProjectForm project={project} setProject={setProject} />
+      case 'topology':
+        return <TopologyForm />
+      case 'rack':
+        return <RackForm project={project} setProject={setProject} />
+      case 'links':
+        return <LinksForm project={project} setProject={setProject} />
+      case 'config':
+        return <ConfigForm />
+    }
+  })()
+
+  return <SubPanel project={project} setProject={setProject} form={form} />
+}
