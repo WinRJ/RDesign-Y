@@ -17,7 +17,7 @@ import { useMemo, useRef, useState, useCallback } from 'react'
 import type { Device, Link, Project } from '@rdesign/core'
 import {
   computeEdgeOffsets, describePanel, effectiveLinks, layoutTopology, resolvePanel, MEDIA_HINTS,
-  NODE_W, NODE_H, TYPE_COLORS, type TopoNode,
+  NODE_W, NODE_H, TYPE_COLORS, MAX_CABLE_LENGTH_M, isValidCableLength, type TopoNode,
 } from '@rdesign/core'
 import { downloadSvg } from '@/lib/export'
 import { Button } from '@/components/ui/button'
@@ -406,11 +406,17 @@ function LinkPortEditor({
           type="number"
           step="0.5"
           min="0.5"
-          max="10000"
+          max={MAX_CABLE_LENGTH_M}
           value={link.lengthM ?? ''}
           placeholder="长度"
-          title="线缆长度（米），只填现场实测值；留空则接线表写 <待补充>"
-          onChange={(e) => onChange({ lengthM: e.target.value ? Number(e.target.value) : undefined })}
+          title={`线缆长度（米），只填现场实测值；留空则接线表写 <待补充>；上限 ${MAX_CABLE_LENGTH_M} 米`}
+          onChange={(e) => {
+            const raw = e.target.value
+            if (raw.trim() === '') { onChange({ lengthM: undefined }); return }
+            const n = Number(raw)
+            // 与表单页、core 校验同源：超上限不写回，输入框回弹到原值
+            if (isValidCableLength(n)) onChange({ lengthM: n })
+          }}
         />
         <Input
           className="h-7 flex-1 font-mono text-xs"

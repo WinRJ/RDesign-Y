@@ -7,7 +7,7 @@
 
 | 文件 | 覆盖范围 | 什么时候读 |
 |---|---|---|
-| `topics/site-rack.md` | 机房层级、房间号、上架图表单、U 位占用、拖动落位、上联归属、表单视觉分层 | 动 `site.ts` / `rack-slot.ts` / `uplink.ts` / `EditorPanel.tsx` / `RackView.tsx` |
+| `topics/site-rack.md` | 机房层级、房间号、上架图表单、U 位占用、机柜 U 数上限与渲染兜底、拖动落位、上联归属、表单视觉分层 | 动 `site.ts` / `rack-slot.ts` / `limits.ts` / `uplink.ts` / `EditorPanel.tsx` / `RackView.tsx` |
 | `topics/switch-domain.md` | 配置平面装配、VLAN 集合、路由模型、派生、最佳实践默认值、口令与快照 | 动 `core/src/switch/`、`best-practice`、`vendors/` |
 | `topics/lld-wiring.md` | LLD 双格式、缺值分类、连线表、线缆与辅材、scan / inspect / 参考核对 | 动 `renderers/lld*`、`links.ts`、`cables.ts`、`sanitize*` |
 
@@ -67,6 +67,7 @@ Node v22.22.2 / npm 10.9.7（≥20）；workspaces 依赖已安装。
 - `Device` 补 `sn` / `hardware` / `bmc` / `ips` / `uplinks`；`Rack` 补 `datacenter` / `room`（`room` 仅迁移兜底）；`Datacenter` 有 `room`。
 - 平面枚举在 `plane.ts`，IPv4/CIDR 判定在 `ip.ts`（`parseIpCidr`，避免与 switch/plan 的 `parseCidr` 撞名）。校验、LLD、交换机规划共用，**禁止再写第二套 `ipToInt`**。
 - `LLD_MODEL_GAPS` 现为空；`networks.test.ts` 断言示例项目 model 类缺口为 0，防止把新列写死 `TODO` 再塞进缺口清单蒙混。
+- **规划数值上限唯一来源 `core/src/limits.ts`**（2026-11-26）：机柜 U 数 1-`MAX_RACK_UNITS`(60)、VLAN 1-4094、链路长度 ≤10000m、批量数量 1-256。上架图逐 U 渲染，U 数无上限会把页面卡死；`placeDevice` 还会从 U1 扫到柜顶。三层防线：录入侧硬拒（HTML `min/max` 只管 spinner，手输仍进 onChange）、`validateProject` 报 error、渲染器/`rack-slot.ts` 用 `clampRackUnits` 兜底。**clamp 只夹显示与扫描，绝不写回 `Project`**——越界数据由页面点名、卡头保留原值、禁用 Excel 导出，静默改成 60 等于抹掉「填错了」。细则见 `topics/site-rack.md`。
 - 仍未做：`deriveIntents(project)`（意图仍手写 + 精确主机名匹配）；`networks` 未被 LLD 与配置生成器消费。
 
 ## v2 环境配置检查域
@@ -91,8 +92,8 @@ Node v22.22.2 / npm 10.9.7（≥20）；workspaces 依赖已安装。
 
 ## 当前版本状态
 
-- v1 网络域完成（core 四渲染器 + Web 四视图 + CLI + 多项目 + 拖拽布局）；五厂商交换机配置覆盖管理平面/AAA/SSH/SNMPv3/VLAN/二层防护/M-LAG/端口/路由与 VLAN 网关；LLD 的 Excel 与 Word 两版落地；v2 环境检查 15 条规则；上架图支持拖动落位、机房层级、上联归属派生；**连线表页面与三种导出改为以交换机为主体分块**（细则见 `topics/lld-wiring.md`）。
-- 测试：core 30 个文件 / 501 条，web 2 个文件 / 14 条。需求表条数以文件为准。
+- v1 网络域完成（core 四渲染器 + Web 四视图 + CLI + 多项目 + 拖拽布局）；五厂商交换机配置覆盖管理平面/AAA/SSH/SNMPv3/VLAN/二层防护/M-LAG/端口/路由与 VLAN 网关；LLD 的 Excel 与 Word 两版落地；v2 环境检查 15 条规则；上架图支持拖动落位、机房层级、上联归属派生、机柜 U 数封顶 60U（`limits.ts`）；**连线表页面与三种导出改为以交换机为主体分块**（细则见 `topics/lld-wiring.md`）。
+- 测试：core 31 个文件 / 525 条，web 2 个文件 / 14 条。需求表条数以文件为准。
 - 仍未实现：NQA/BFD、IPv6 路由、复杂上下联自动展开；`deriveIntents`；Web 暴露 `roles` / `planes`；上架图 Excel 导出仍一机柜一列未按机房分区；导入的机柜机房不自动登记进目录；平面输出顺序按厂商调用顺序；上联归属不推导交换机侧端口；**LLD 接线表仍按甲方模板分两张，页面/导出按交换机分块，两者分组口径不同**（交接 §12.19）。
 - Word 版 LLD 深化按 RJ 2026-11-25 裁定**暂缓**（重启前提是出现「必须交 Word 且版式按甲方模板」的具体项目）。
 - 后续路线：服务端持久化（MySQL）、多用户认证、Docker Compose；LLD 模板自定义未做。

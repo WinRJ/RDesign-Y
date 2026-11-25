@@ -1,0 +1,244 @@
+// 规划数值的输入边界：60U 上限、渲染兜底、以及同类「一个大数把页面拖死」的回归。
+//
+// 起因（2026-11-26）：上架图按 U 位逐格渲染，机柜 U 数没有上限，
+// 表单里手输一个很大的数字就生成几十万个 SVG 节点 / Excel 行，浏览器直接卡死。
+// 本组用例卡三件事：录入侧有上限、脏数据渲染有兜底、兜底不偷偷改数据。
+
+import assert from 'node:assert'
+import ExcelJS from 'exceljs'
+import { section, summary, test, has, lacks } from './harness'
+import type { Device, Project } from '../src/model'
+import { sampleProject } from '../src/model'
+import {
+  MAX_BATCH_COUNT,
+  MAX_CABLE_LENGTH_M,
+  MAX_RACK_UNITS,
+  MAX_VLAN_ID,
+  MIN_RACK_UNITS,
+  MIN_VLAN_ID,
+  DEFAULT_RACK_UNITS,
+  clampRackUnits,
+  isValidBatchCount,
+  isValidCableLength,
+  isValidRackUnits,
+  isValidVlanId,
+  rackUnitsOf,
+} from '../src/limits'
+import { validateProject } from '../src/yaml'
+import { deviceFitsRack, placeDevice, resolveDrop } from '../src/rack-slot'
+import { fillRackSheet, renderRackSvg } from '../src/renderers/rack'
+import { parseVrpConfig } from '../src/switch/reference-config'
+import { expandSwitchBatchPlan, type SwitchBatchPlan } from '../src/switch'
+
+function dev(id: string, rack: string, u: number, height = 1): Device {
+  return { id, name: id, type: 'server', model: 'M', rack, u, height }
+}
+
+/** 单机柜的最小项目；units 故意允许传脏值 */
+function proj(devices: Device[], units = 42): Project {
+  return {
+    name: 'T',
+    regions: [{ id: 'r1', name: 'R' }],
+    azs: [{ id: 'a1', name: 'A', region: 'r1' }],
+    racks: [{ id: 'k1', name: 'K1', units, az: 'a1' }],
+    devices,
+    links: [],
+  }
+}
+
+const msgs = (p: Project): string[] => validateProject(p).map((i) => i.message)
+
+section('上限常量')
+
+test('机柜 60U / 默认 42U / VLAN 4094 / 长度 10000 / 批量 256', () => {
+  assert.strictEqual(MAX_RACK_UNITS, 60)
+  assert.strictEqual(DEFAULT_RACK_UNITS, 42)
+  assert.strictEqual(MIN_RACK_UNITS, 1)
+  assert.strictEqual(MIN_VLAN_ID, 1)
+  assert.strictEqual(MAX_VLAN_ID, 4094)
+  assert.strictEqual(MAX_CABLE_LENGTH_M, 10_000)
+  assert.strictEqual(MAX_BATCH_COUNT, 256)
+})
+
+test('合法 U 数：1 / 42 / 60 都通过，越界与非法类型都拦', () => {
+  for (const n of [1, 42, 60]) assert.ok(isValidRackUnits(n), `${n} 应合法`)
+  for (const n of [0, -1, 61, 999999, 42.5, NaN, Infinity, '42', undefined, null]) {
+    assert.ok(!isValidRackUnits(n), `${String(n)} 应非法`)
+  }
+})
+
+test('clamp：合法值原样，超限夹到 60，非正数夹到 1', () => {
+  assert.strictEqual(clampRackUnits(1), 1)
+  assert.strictEqual(clampRackUnits(42), 42)
+  assert.strictEqual(clampRackUnits(60), 60)
+  assert.strictEqual(clampRackUnits(61), 60)
+  assert.strictEqual(clampRackUnits(999999), 60)
+  assert.strictEqual(clampRackUnits(1e9), 60)
+  assert.strictEqual(clampRackUnits(0), 1)
+  assert.strictEqual(clampRackUnits(-5), 1)
+})
+
+test('clamp：NaN / Infinity / 非数回落到默认 42，小数向下取整', () => {
+  assert.strictEqual(clampRackUnits(NaN), DEFAULT_RACK_UNITS)
+  assert.strictEqual(clampRackUnits(Infinity), DEFAULT_RACK_UNITS)
+  assert.strictEqual(clampRackUnits('42'), DEFAULT_RACK_UNITS)
+  assert.strictEqual(clampRackUnits(undefined), DEFAULT_RACK_UNITS)
+  assert.strictEqual(clampRackUnits(42.9), 42)
+})
+
+test('rackUnitsOf 与 clampRackUnits 同源', () => {
+  assert.strictEqual(rackUnitsOf({ units: 999999 }), 60)
+  assert.strictEqual(rackUnitsOf({ units: 47 }), 47)
+  assert.strictEqual(rackUnitsOf(undefined), DEFAULT_RACK_UNITS)
+})
+
+test('VLAN / 长度 / 批量数量的合法范围', () => {
+  assert.ok(isValidVlanId(1) && isValidVlanId(4094))
+  assert.ok(!isValidVlanId(0) && !isValidVlanId(4095) && !isValidVlanId(1.5))
+  assert.ok(isValidCableLength(3) && isValidCableLength(MAX_CABLE_LENGTH_M))
+  assert.ok(!isValidCableLength(0) && !isValidCableLength(-1) && !isValidCableLength(10001))
+  assert.ok(isValidBatchCount(1) && isValidBatchCount(256))
+  assert.ok(!isValidBatchCount(0) && !isValidBatchCount(257))
+})
+
+section('校验：越界必须报 error')
+
+test('合法示例项目不产生「总 U 数」类 error', () => {
+  const errors = validateProject(sampleProject()).filter((i) => i.level === 'error')
+  assert.deepStrictEqual(errors.filter((i) => i.message.includes('总 U 数')), [])
+})
+
+test('机柜 U 数 61 / 999999 / 0 / 小数都报「总 U 数」error', () => {
+  for (const units of [61, 999999, 0, 42.5]) {
+    assert.ok(msgs(proj([], units)).some((m) => m.includes('总 U 数')), `${units} 应被拦`)
+  }
+  assert.ok(!msgs(proj([], 60)).some((m) => m.includes('总 U 数')), '60U 应放行')
+})
+
+test('机柜 U 数越界的报错说明「逐 U 渲染会卡死」，不是只说数字不对', () => {
+  has(msgs(proj([], 999999)).find((m) => m.includes('总 U 数')) ?? '', '逐 U 渲染')
+})
+
+test('设备 U 位超过物理上限：即使机柜 U 数也写成大数（看着自洽）仍报 error', () => {
+  const p = proj([dev('bad', 'k1', 999998, 2)], 999999)
+  assert.ok(msgs(p).some((m) => m.includes('物理上限')), '两者都大时也必须点名')
+  assert.ok(msgs(p).some((m) => m.includes('总 U 数')), '机柜自身的越界也要报')
+})
+
+test('设备超出正常机柜仍报原有的「超出机柜」error（回归）', () => {
+  has(msgs(proj([dev('bad', 'k1', 100)])).find((m) => m.includes('超出机柜')) ?? '', '共 42U')
+})
+
+test('链路 access VLAN 越界报 error，4094 放行', () => {
+  const mk = (vlan: number): Project => {
+    const p = proj([dev('a', 'k1', 1), dev('b', 'k1', 2)])
+    p.links = [{ id: 'l1', a: { device: 'a', port: 'eth0' }, b: { device: 'b', port: 'eth0' }, media: 'DAC', vlan }]
+    return p
+  }
+  assert.ok(msgs(mk(99999)).some((m) => m.includes('access VLAN 越界')))
+  assert.ok(!msgs(mk(4094)).some((m) => m.includes('access VLAN 越界')))
+})
+
+test('链路长度超上限报 error（回归，文案带上上限值）', () => {
+  const p = proj([dev('a', 'k1', 1), dev('b', 'k1', 2)])
+  p.links = [{ id: 'l1', a: { device: 'a', port: 'eth0' }, b: { device: 'b', port: 'eth0' }, media: 'DAC', lengthM: 10001 }]
+  const hit = msgs(p).find((m) => m.includes('长度必须是'))
+  has(hit ?? '', String(MAX_CABLE_LENGTH_M))
+})
+
+test('网段 VLAN 4095 报「VLAN 越界」（回归）', () => {
+  const p = proj([])
+  p.networks = [{ id: 'n1', plane: 'mgmt', cidr: '10.0.0.0/24', vlan: 4095 }]
+  assert.ok(msgs(p).some((m) => m.includes('VLAN 越界')))
+})
+
+section('渲染兜底：脏数据不产生海量节点')
+
+test('SVG：units=999999 时行数与画布高度仍受 60U 约束，并写明越界', () => {
+  const svg = renderRackSvg(proj([], 999999), { id: 'k1', name: 'K1', units: 999999, az: 'a1' })
+  assert.ok(svg.split('\n').length < 400, '逐 U 节点数失控')
+  assert.ok(!/height="\d{5,}"/.test(svg), '画布高度失控')
+  has(svg, '越界，按 60U 显示')
+  assert.ok((svg.match(/<line /g) ?? []).length <= MAX_RACK_UNITS + 2, '网格线数量超过 60U')
+})
+
+test('SVG：越界设备不画，但写明「未绘制」而不是静默丢掉', () => {
+  const p = proj([dev('GOOD', 'k1', 5), dev('BAD', 'k1', 999998, 2)], 999999)
+  const svg = renderRackSvg(p, p.racks[0])
+  lacks(svg, 'BAD')
+  has(svg, 'GOOD')
+  has(svg, '未绘制')
+})
+
+test('Excel：units=999999 不抛错、行数 ≤ 60+图例、写明越界', () => {
+  const p = proj([], 999999)
+  const wb = new ExcelJS.Workbook()
+  const ws = wb.addWorksheet('上架图')
+  fillRackSheet(ws, p)
+  assert.ok(ws.rowCount <= MAX_RACK_UNITS + 10, `行数失控：${ws.rowCount}`)
+  has(String(ws.getCell(1, 2).value), '越界按 60U 显示')
+})
+
+test('Excel：越界设备不产生巨量合并单元格，并在图例下方点名', () => {
+  const p = proj([dev('GOOD', 'k1', 5), dev('BAD', 'k1', 999998, 2)], 999999)
+  const wb = new ExcelJS.Workbook()
+  const ws = wb.addWorksheet('上架图')
+  fillRackSheet(ws, p)
+  assert.ok(ws.rowCount <= MAX_RACK_UNITS + 10, `行数失控：${ws.rowCount}`)
+  const all = [...Array(ws.rowCount + 1).keys()].map((r) => String(ws.getCell(r, 2).value ?? '')).join('\n')
+  has(all, 'GOOD')
+  lacks(all, 'BAD')
+  has(all, '未绘制')
+})
+
+test('Excel：机柜数量多时用 reduce 求最大 U 数，不因 spread 爆栈', () => {
+  const p = proj([])
+  p.racks = Array.from({ length: 200 }, (_, i) => ({ id: `k${i}`, name: `K${i}`, units: i === 0 ? 999999 : 42, az: 'a1' }))
+  const wb = new ExcelJS.Workbook()
+  fillRackSheet(wb.addWorksheet('上架图'), p)
+  assert.ok(wb.worksheets[0].rowCount <= MAX_RACK_UNITS + 10)
+})
+
+test('deviceFitsRack：相邻不算越界，超顶与非法 u/height 都过滤', () => {
+  assert.ok(deviceFitsRack({ u: 59, height: 2 }, 60))
+  assert.ok(!deviceFitsRack({ u: 60, height: 2 }, 60))
+  assert.ok(!deviceFitsRack({ u: 0, height: 1 }, 60))
+  assert.ok(!deviceFitsRack({ u: 1, height: 0 }, 60))
+  assert.ok(!deviceFitsRack({ u: 999999, height: 1 }, 60))
+})
+
+test('placeDevice：机柜 U 数是脏值时扫描有界，结果不超过 60U', () => {
+  const p = proj([], 999999)
+  const res = placeDevice(p, 'k1', 1)
+  assert.ok(res.ok && res.u <= MAX_RACK_UNITS)
+})
+
+test('resolveDrop：脏 U 数下落点被夹回 60U 以内', () => {
+  const p = proj([], 999999)
+  const res = resolveDrop(p, 'k1', 999999, 1)
+  assert.ok(res.ok && res.u <= MAX_RACK_UNITS)
+})
+
+section('同类输入的既有防护（回归）')
+
+test('参考配置里的 VLAN 区间展开有 4094 上限，不会展开出几十万个编号', () => {
+  const parsed = parseVrpConfig('vlan batch 1 to 999999\n')
+  assert.ok(parsed.vlanIds.length < 5000, `VLAN 编号失控：${parsed.vlanIds.length}`)
+})
+
+test('批量规划 count 越界在展开前就被拦，不会按大数循环生成意图', () => {
+  const plan: SwitchBatchPlan = {
+    structure: 'triple-fused',
+    managementGateway: '192.168.10.1',
+    pools: { management: '192.168.10.0/24', loopback: '10.255.255.0/24' },
+    groups: [{
+      vendor: 'huawei', role: 'ASW', plane: 'mgmt', aswKind: 'compute',
+      hostnamePrefix: 'dc-ASW-1.', count: 999999,
+    }],
+  }
+  const out = expandSwitchBatchPlan(plan)
+  assert.strictEqual(out.intents.length, 0)
+  assert.ok(out.issues.some((i) => i.message.includes('count 必须是')))
+})
+
+summary()

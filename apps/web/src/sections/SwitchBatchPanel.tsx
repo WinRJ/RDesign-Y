@@ -9,6 +9,8 @@ import {
   SUPPORTED_VENDORS,
   SWITCH_ROLES,
   VENDOR_LABEL,
+  MAX_BATCH_COUNT,
+  isValidBatchCount,
   type NetPlane,
   type NetworkStructure,
   type SwitchBatchPlan,
@@ -89,6 +91,17 @@ export default function SwitchBatchPanel({ projectName }: { projectName: string 
 
   const generate = () => {
     const countNumber = Number(count)
+    // HTML 的 max 只约束 spinner：手输一个很大的数仍会传进 plan。core 的 validatePlanShape
+    // 会在展开前拦住，但这里先说清楚原因，别让用户对着「count 必须是 1-256」猜是哪一格填错了。
+    if (!isValidBatchCount(countNumber)) {
+      setResult({
+        intents: [],
+        configs: [],
+        issues: [{ level: 'error' as const, message: `设备数量须为 1-${MAX_BATCH_COUNT} 的整数（收到 ${count}）` }],
+      })
+      setSelected(0)
+      return
+    }
     const plan: SwitchBatchPlan = {
       structure,
       managementGateway: managementGateway || undefined,
@@ -169,7 +182,7 @@ export default function SwitchBatchPanel({ projectName }: { projectName: string 
           <Field label="网络结构"><select className={selectClass} value={structure} onChange={(e) => setStructure(e.target.value as NetworkStructure)}>{NETWORK_STRUCTURES.map((id) => <option key={id} value={id}>{STRUCTURE_LABEL[id]}</option>)}</select></Field>
           <Field label="网络平面"><select className={selectClass} value={plane} onChange={(e) => { const next = e.target.value as NetPlane; setPlane(next); setBgpAs(String(defaultBgpAs(role, next) ?? '')) }}>{NET_PLANES.map((id) => <option key={id} value={id}>{id}</option>)}</select></Field>
           <Field label="设备型号"><Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="如 CE6866" className="font-mono text-xs" /></Field>
-          <Field label="数量"><Input type="number" min={1} max={256} value={count} onChange={(e) => setCount(e.target.value)} className="font-mono text-xs" /></Field>
+          <Field label="数量"><Input type="number" min={1} max={MAX_BATCH_COUNT} value={count} onChange={(e) => setCount(e.target.value)} className="font-mono text-xs" /></Field>
         </div>
         <Field label="设备名前缀" hint="依次追加 1、2、3…"><Input value={hostnamePrefix} onChange={(e) => setHostnamePrefix(e.target.value)} className="font-mono text-xs" /></Field>
 

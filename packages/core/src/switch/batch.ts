@@ -3,6 +3,7 @@
 
 import { load as yamlLoad } from 'js-yaml'
 import { formatIpv4, inCidr, parseIpCidr, parseIpv4 } from '../ip'
+import { MAX_BATCH_COUNT } from '../limits'
 import type { ValidationIssue } from '../yaml'
 import { generateSwitchDefaults } from './registry'
 import { validatePortPlan } from './plan'
@@ -148,7 +149,8 @@ function validatePlanShape(plan: SwitchBatchPlan): ValidationIssue[] {
     const at = `groups[${gi}]${group.name ? `（${group.name}）` : ''}`
     if (!SUPPORTED_VENDORS.includes(group.vendor)) issues.push(issue(`${at} vendor 不受支持`))
     if (!SWITCH_ROLES.includes(group.role)) issues.push(issue(`${at} role 不受支持`))
-    if (!Number.isInteger(group.count) || group.count < 1 || group.count > 256) issues.push(issue(`${at} count 必须是 1-256 的整数`))
+    // 上限与 limits.ts 同源：展开阶段按 count 逐台生成意图，先拦住才不会一输大数就跑几十万次循环
+    if (!Number.isInteger(group.count) || group.count < 1 || group.count > MAX_BATCH_COUNT) issues.push(issue(`${at} count 必须是 1-${MAX_BATCH_COUNT} 的整数`))
     if (!group.hostnamePrefix?.trim()) issues.push(issue(`${at} 缺少 hostnamePrefix`))
     if (group.plane && !NET_PLANES.includes(group.plane)) issues.push(issue(`${at} plane 不受支持`))
     if (group.aswKind && !ASW_KINDS.includes(group.aswKind)) issues.push(issue(`${at} aswKind 不受支持`))

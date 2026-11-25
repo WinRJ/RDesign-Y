@@ -10,6 +10,7 @@
 // 而且只能说「某两台重叠」，说不出重叠的是哪几 U，表单没法告诉用户该挪到哪。
 
 import type { Device, Project } from './model'
+import { rackUnitsOf } from './limits'
 
 export interface USpan {
   from: number
@@ -20,6 +21,18 @@ export interface USpan {
 export function deviceSpan(d: Pick<Device, 'u' | 'height'>): USpan | undefined {
   if (!Number.isInteger(d.u) || !Number.isInteger(d.height) || d.u < 1 || d.height < 1) return undefined
   return { from: d.u, to: d.u + d.height - 1 }
+}
+
+/**
+ * 设备是否完整落在机柜的有效 U 数内。
+ *
+ * 渲染器用它过滤脏数据（手写 YAML 里 u=999999 或 height=999999）：画出来会算出负 y、
+ * 负 Excel 行号，按高度逐行刷边框时还会循环几十万次。过滤不等于改数据——
+ * 越界由 validateProject 报 error、由 Web 上架图点名，让人回去改。
+ */
+export function deviceFitsRack(d: Pick<Device, 'u' | 'height'>, units: number): boolean {
+  const span = deviceSpan(d)
+  return span !== undefined && span.to <= units
 }
 
 /** 两个区间的交集；不重叠返回 undefined（注意 from === to 是 1U 的合法重叠，不能用 <= 之外的判法） */
@@ -115,14 +128,17 @@ export function placeDevice(
   const rack = project.racks.find((r) => r.id === rackId)
   if (!rack) return { ok: false, reason: 'no-rack' }
   const h = Number.isInteger(height) && height >= 1 ? height : 1
+  // 只认夹取后的有效 U 数：脏数据里 units=999999 会让下面的扫描从 U1 跑到 U999999，
+  // 每一步还要遍历全部设备找占用者，页面当场卡死。兜底由 limits.ts 统一给出。
+  const units = rackUnitsOf(rack)
 
   let occupantAtPrefer: Device | undefined
-  if (preferU !== undefined && Number.isInteger(preferU) && preferU >= 1 && preferU + h - 1 <= rack.units) {
+  if (preferU !== undefined && Number.isInteger(preferU) && preferU >= 1 && preferU + h - 1 <= units) {
     occupantAtPrefer = findOccupant(project, rackId, preferU, h, exceptDeviceId)
     if (!occupantAtPrefer) return { ok: true, u: preferU, moved: false }
   }
 
-  const last = rack.units - h + 1
+  const last = units - h + 1
   for (let u = 1; u <= last; u++) {
     if (!findOccupant(project, rackId, u, h, exceptDeviceId)) {
       return { ok: true, u, moved: preferU !== undefined && u !== preferU, occupant: occupantAtPrefer?.name }
@@ -161,9 +177,10 @@ export function resolveDrop(
   const rack = project.racks.find((r) => r.id === rackId)
   if (!rack) return { ok: false, reason: 'no-rack' }
   const h = Number.isInteger(height) && height >= 1 ? height : 1
-  if (h > rack.units) return { ok: false, reason: 'no-room' }
+  const units = rackUnitsOf(rack)
+  if (h > units) return { ok: false, reason: 'no-room' }
 
-  const top = Math.min(rack.units, Math.max(h, Math.round(topU)))
+  const top = Math.min(units, Math.max(h, Math.round(topU)))
   const u = top - h + 1
   const occupant = findOccupant(project, rackId, u, h, exceptDeviceId)
   if (occupant) return { ok: false, reason: 'occupied', u, occupant: occupant.name }

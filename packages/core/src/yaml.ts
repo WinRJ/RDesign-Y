@@ -15,6 +15,14 @@
 
 import { dump as yamlDump, load as yamlLoad } from 'js-yaml'
 import { SCHEMA_VERSION, type Project } from './model'
+import {
+  MAX_CABLE_LENGTH_M,
+  MAX_RACK_UNITS,
+  MAX_VLAN_ID,
+  MIN_VLAN_ID,
+  isValidRackUnits,
+  isValidVlanId,
+} from './limits'
 import { findRoleOption, getCategoryByType, isConfiguredSwitchRole } from './catalog'
 import { serverHostnameIssues } from './hostname'
 import { inCidr, parseIpCidr, parseIpv4 } from './ip'
@@ -114,6 +122,14 @@ export function validateProject(p: Project): ValidationIssue[] {
   }
 
   for (const r of p.racks) {
+    // 上架图逐 U 渲染（SVG 每 U 一组节点、Excel 每 U 一行），U 数无上限会让一个大数
+    // 把页面卡死；占位判定还会从 U1 一路扫到柜顶。物理机柜最大 60U，越界一律阻断。
+    if (!isValidRackUnits(r.units)) {
+      issues.push({
+        level: 'error',
+        message: `机柜 ${r.name} 的总 U 数 ${String(r.units)} 非法（须为 1-${MAX_RACK_UNITS} 的整数）：上架图逐 U 渲染，超限会把页面卡死`,
+      })
+    }
     if (!azIds.has(r.az)) issues.push({ level: 'error', message: `机柜 ${r.name} 引用了不存在的 AZ ${r.az}` })
     const dcName = (r.datacenter ?? '').trim()
     const catalog = datacenters.filter((d) => d.az === r.az).map((d) => (d.name ?? '').trim())
@@ -186,8 +202,18 @@ export function validateProject(p: Project): ValidationIssue[] {
     if (rack) {
       if (!Number.isInteger(d.u) || d.u < 1) issues.push({ level: 'error', message: `设备 ${d.name} 的 U 位非法：${d.u}` })
       if (!Number.isInteger(d.height) || d.height < 1) issues.push({ level: 'error', message: `设备 ${d.name} 的高度非法：${d.height}` })
-      if (Number.isInteger(d.u) && Number.isInteger(d.height) && d.u + d.height - 1 > rack.units) {
-        issues.push({ level: 'error', message: `设备 ${d.name}（U${d.u}~U${d.u + d.height - 1}）超出机柜 ${rack.name}（共 ${rack.units}U）` })
+      if (Number.isInteger(d.u) && Number.isInteger(d.height)) {
+        const top = d.u + d.height - 1
+        if (top > rack.units) {
+          issues.push({ level: 'error', message: `设备 ${d.name}（U${d.u}~U${top}）超出机柜 ${rack.name}（共 ${rack.units}U）` })
+        } else if (top > MAX_RACK_UNITS) {
+          // 机柜 U 数本身写了大数时，上面的「超出机柜」不会触发（两者都大，看起来自洽），
+          // 但物理上装不下、上架图也画不出来，必须单独点名。
+          issues.push({
+            level: 'error',
+            message: `设备 ${d.name}（U${d.u}~U${top}）超过机柜物理上限 ${MAX_RACK_UNITS}U：机柜 ${rack.name} 的 U 数也是越界值，请一并修正`,
+          })
+        }
       }
     }
 
@@ -297,11 +323,15 @@ export function validateProject(p: Project): ValidationIssue[] {
       else if (!devIds.has(ep.device)) issues.push({ level: 'error', message: `链路 ${lk.id} 的${side}引用了不存在的设备 ${ep.device}` })
     }
     // 长度只认正数：0 或负数会让接线表出现「0 m」这种看不出是漏填还是写错的格子。
-    // 上限 10000m 挡住把毫米当米填（「3000」当成 3 米写成 3000 米，整条链路预算翻千倍）。
+    // 上限挡住把毫米当米填（「3000」当成 3 米写成 3000 米，整条链路预算翻千倍）。
     if (lk.lengthM !== undefined) {
-      if (typeof lk.lengthM !== 'number' || !Number.isFinite(lk.lengthM) || lk.lengthM <= 0 || lk.lengthM > 10000) {
-        issues.push({ level: 'error', message: `链路 ${lk.id} 的长度必须是 0~10000 之间的正数（单位：米），收到：${lk.lengthM}` })
+      if (typeof lk.lengthM !== 'number' || !Number.isFinite(lk.lengthM) || lk.lengthM <= 0 || lk.lengthM > MAX_CABLE_LENGTH_M) {
+        issues.push({ level: 'error', message: `链路 ${lk.id} 的长度必须是 0~${MAX_CABLE_LENGTH_M} 之间的正数（单位：米），收到：${lk.lengthM}` })
       }
+    }
+    // access VLAN 只喂配置生成，此前没校验过范围：一个 99999 会静默写进 pvid 命令。
+    if (lk.vlan !== undefined && !isValidVlanId(lk.vlan)) {
+      issues.push({ level: 'error', message: `链路 ${lk.id} 的 access VLAN 越界：${String(lk.vlan)}（须为 ${MIN_VLAN_ID}-${MAX_VLAN_ID} 的整数）` })
     }
     // 介质与线缆：接线表要按线缆类型统计辅材，认不出的介质只能报缺。
     // 这里提前警告，比等生成完 LLD 再从缺口清单里反查快得多。
@@ -343,7 +373,7 @@ export function validateProject(p: Project): ValidationIssue[] {
     if (!seg?.cidr || !parseIpCidr(seg.cidr)) {
       issues.push({ level: 'error', message: `网段 ${label} 的 cidr 非法或缺失：${seg?.cidr}（须写成 a.b.c.d/n）` })
     }
-    if (seg?.vlan !== undefined && (!Number.isInteger(seg.vlan) || seg.vlan < 1 || seg.vlan > 4094)) {
+    if (seg?.vlan !== undefined && (!Number.isInteger(seg.vlan) || seg.vlan < MIN_VLAN_ID || seg.vlan > MAX_VLAN_ID)) {
       issues.push({ level: 'error', message: `网段 ${label} 的 VLAN 越界：${seg.vlan}` })
     }
     if (seg?.gateway !== undefined) {

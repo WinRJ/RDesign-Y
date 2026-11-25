@@ -48,6 +48,14 @@ import {
   MEDIA_HINTS,
   parseIpCidr,
   parseIpv4,
+  MAX_RACK_UNITS,
+  MIN_RACK_UNITS,
+  MAX_VLAN_ID,
+  MIN_VLAN_ID,
+  MAX_CABLE_LENGTH_M,
+  isValidRackUnits,
+  isValidVlanId,
+  isValidCableLength,
 } from '@rdesign/core'
 import { parseProject, projectToYaml, type ValidationIssue } from '@rdesign/core'
 import { Button } from '@/components/ui/button'
@@ -325,10 +333,20 @@ function NetworksList({ project, patch }: { project: Project; patch: (fn: (p: Pr
               <Input
                 className={`${inputCls} w-14 shrink-0`}
                 type="number"
+                min={MIN_VLAN_ID}
+                max={MAX_VLAN_ID}
+                step={1}
                 value={s.vlan ?? ''}
                 placeholder="VLAN"
-                title="VLAN"
-                onChange={(e) => update(s.id, { vlan: e.target.value ? parseInt(e.target.value) : undefined })}
+                title={`VLAN（${MIN_VLAN_ID}-${MAX_VLAN_ID}）`}
+                onChange={(e) => {
+                  const raw = e.target.value
+                  if (raw.trim() === '') { update(s.id, { vlan: undefined }); return }
+                  const n = Number(raw)
+                  // 超范围不写回，输入框会回弹到原值：HTML 的 min/max 只管 spinner 与表单校验，
+                  // 手输 99999 仍会触发 onChange，不在这里挡就会把非法 VLAN 存进项目
+                  if (isValidVlanId(n)) update(s.id, { vlan: n })
+                }}
               />
             </div>
             <div className="flex items-center gap-1.5">
@@ -808,8 +826,14 @@ function RackForm({ project, setProject }: Omit<Props, 'activeTab'>) {
       setNotice(`U 位与高度都必须是正整数（收到 U${u} / ${height}U），未保存`)
       return
     }
+    // 物理上限先于机柜 U 数判：老数据里机柜 U 数本身写了大数时，两者都大看着「自洽」，
+    // 但机柜装不下、上架图也画不出来。上限与 limits.ts 同源，不在这里另写 60。
+    if (u + height - 1 > MAX_RACK_UNITS) {
+      setNotice(`U${u} 起 ${height}U 超过机柜物理上限 ${MAX_RACK_UNITS}U，未保存`)
+      return
+    }
     if (u + height - 1 > rack.units) {
-      setNotice(`U${u} 起 ${height}U 超出机柜 ${rack.name} 的 ${rack.units}U，未保存`)
+      setNotice(`U${u} 起 ${height}U 超出机柜 ${rack.name} 的 ${rack.units}U（最多 ${MAX_RACK_UNITS}U），未保存`)
       return
     }
     const occupant = findOccupant(project, rackId, u, height, d.id)
@@ -1000,21 +1024,38 @@ function RackForm({ project, setProject }: Omit<Props, 'activeTab'>) {
       <Input
         className={`${inputCls} w-14`}
         type="number"
+        min={MIN_RACK_UNITS}
+        max={MAX_RACK_UNITS}
+        step={1}
         value={r.units}
+        title={`机柜总 U 数（${MIN_RACK_UNITS}-${MAX_RACK_UNITS}，真实机柜最大 60U）`}
         onChange={(e) => {
-          const next = parseInt(e.target.value) || 42
+          const raw = e.target.value
+          // 清空输入框不落库：原写法 parseInt('') || 42 会把「删掉数字」静默改成 42U。
+          // 更重要的是上限——上架图逐 U 渲染，一个很大的数会生成几十万个节点把页面卡死，
+          // 这必须在录入时就挡住，不能等校验或导出。
+          if (raw.trim() === '') return
+          const next = Number(raw)
+          if (!isValidRackUnits(next)) {
+            setNotice(`机柜 U 数须为 ${MIN_RACK_UNITS}-${MAX_RACK_UNITS} 的整数（收到 ${raw}），未保存；上架图逐 U 渲染，超限会把页面卡死`)
+            return
+          }
           // 缩容到设备顶部以下 = 设备被挤出柜外，上架图会画到框外、校验报 error。
           // 与 U 位重叠同一类：先挡住，别等导出才发现
-          const top = Math.max(0, ...project.devices.filter((d) => d.rack === r.id).map((d) => d.u + d.height - 1))
+          // reduce 而不是 Math.max(...arr)：设备清单很大时展开参数会栈溢出（同类「量大卡死」）
+          const top = project.devices.reduce((m, d) => (d.rack === r.id ? Math.max(m, d.u + d.height - 1) : m), 0)
           if (next < top) {
             setNotice(`机柜 ${r.name} 的设备已占到 U${top}，不能缩到 ${next}U，未保存`)
             return
           }
+          // 上一条「超限未保存」的提示要主动清掉：否则改成合法值后提示还挂着，
+          // 用户会以为这次也没保存成功（实测 60U 已生效、提示却仍写着「收到 61」）。
+          setNotice('')
           patch((p) => ({ ...p, racks: p.racks.map((x) => (x.id === r.id ? { ...x, units: next } : x)) }))
         }}
         placeholder="U 数"
       />
-      <span className="text-muted-foreground font-mono text-[10px]">U</span>
+      <span className="text-muted-foreground font-mono text-[10px]" title={`上限 ${MAX_RACK_UNITS}U`}>U</span>
       {mode === 'orphan' && (
         <Select value={r.az} onValueChange={(v) => changeRackAz(r, v)}>
           <SelectTrigger className={`${inputCls} w-24`}><SelectValue placeholder="选 AZ" /></SelectTrigger>
@@ -1640,9 +1681,12 @@ function DeviceCard({ device, project, onChange, onSlotChange, onRackChange, onD
         <Input
           className={`${inputCls} w-14`}
           type="number"
+          min={1}
+          max={MAX_RACK_UNITS}
+          step={1}
           value={uDraft ?? String(device.u)}
           placeholder="U 位"
-          title="起始 U 位（从机柜底部数）；失焦或回车时校验是否被占用"
+          title={`起始 U 位（从机柜底部数，1-${MAX_RACK_UNITS}）；失焦或回车时校验是否被占用`}
           onChange={(e) => setUDraft(e.target.value)}
           onBlur={(e) => {
             // 读 currentTarget 而不是读 uDraft：草稿是 state，同一帧里改完就失焦时
@@ -1657,9 +1701,12 @@ function DeviceCard({ device, project, onChange, onSlotChange, onRackChange, onD
         <Input
           className={`${inputCls} w-14`}
           type="number"
+          min={1}
+          max={MAX_RACK_UNITS}
+          step={1}
           value={hDraft ?? String(device.height)}
           placeholder="高"
-          title="占用 U 数"
+          title={`占用 U 数（1-${MAX_RACK_UNITS}）`}
           onChange={(e) => setHDraft(e.target.value)}
           onBlur={(e) => {
             const raw = e.currentTarget.value
@@ -1887,15 +1934,29 @@ function LinksForm({ project, setProject }: Omit<Props, 'activeTab'>) {
               </datalist>
               {/* 长度只录现场实测值：U 位算出来的是直线距离，绕桥架常差一倍，
                   按位置估一个数会让施工按错的长度备线 */}
-              <Input className={`${inputCls} w-20 shrink-0`} type="number" step="0.5" min="0.5" max="10000"
+              <Input className={`${inputCls} w-20 shrink-0`} type="number" step="0.5" min="0.5" max={MAX_CABLE_LENGTH_M}
                 value={lk.lengthM ?? ''} placeholder="长度"
-                title="线缆长度（米）：领料与验收用，只填现场实测值；留空则接线表写 <待补充>"
-                onChange={(e) => updateLink(lk.id, { lengthM: e.target.value ? Number(e.target.value) : undefined })} />
+                title={`线缆长度（米）：领料与验收用，只填现场实测值；留空则接线表写 <待补充>；上限 ${MAX_CABLE_LENGTH_M} 米`}
+                onChange={(e) => {
+                  const raw = e.target.value
+                  if (raw.trim() === '') { updateLink(lk.id, { lengthM: undefined }); return }
+                  const n = Number(raw)
+                  // 与校验同源：超上限或负数不写回（输入框回弹），否则备料预算会翻千倍
+                  if (isValidCableLength(n)) updateLink(lk.id, { lengthM: n })
+                }} />
               {/* VLAN 不进交付接线表（一条 bond 承载多个 VLAN，单值写不下），
                   但它是配置生成的输入：端口 pvid 与交换机 VLAN 集合都从这里来 */}
-              <Input className={`${inputCls} w-16`} type="number" value={lk.vlan ?? ''} placeholder="VLAN"
-                title="access VLAN：决定该端口 pvid 并参与交换机 VLAN 集合推导；交付接线表不列 VLAN"
-                onChange={(e) => updateLink(lk.id, { vlan: e.target.value ? parseInt(e.target.value) : undefined })} />
+              <Input className={`${inputCls} w-16`} type="number" min={MIN_VLAN_ID} max={MAX_VLAN_ID} step={1}
+                value={lk.vlan ?? ''} placeholder="VLAN"
+                title={`access VLAN（${MIN_VLAN_ID}-${MAX_VLAN_ID}）：决定该端口 pvid 并参与交换机 VLAN 集合推导；交付接线表不列 VLAN`}
+                onChange={(e) => {
+                  const raw = e.target.value
+                  if (raw.trim() === '') { updateLink(lk.id, { vlan: undefined }); return }
+                  const n = Number(raw)
+                  // 链路级 access VLAN 此前只在 core 校验里补了范围，录入侧也要挡：
+                  // 一个 99999 会静默写进 pvid 命令，生成配置时才发现
+                  if (isValidVlanId(n)) updateLink(lk.id, { vlan: n })
+                }} />
               <Input className={`${inputCls} flex-1`} value={lk.desc ?? ''} placeholder="链路说明"
                 onChange={(e) => updateLink(lk.id, { desc: e.target.value || undefined })} />
             </div>

@@ -64,3 +64,12 @@
 `.form-section`（AZ / 总段）/ `.form-card`（+ `--struct/--device/--link/--net/--config`）/ `--nested`（嵌套结构层：缩进 + 半格色条 + 无阴影）/ `--leaf`（叶子节点）。
 
 **第三四级曾用 `form-sub`（只有虚线缩进、没底色），与下方设备白卡割裂**——结构节点必须留在卡片族里，靠缩进与色条强度区分层级，不靠换样式族。五色上限。
+
+## 机柜 U 数封顶 60U（2026-11-26）
+
+- 上架图逐 U 渲染（Web SVG 每 U 一组 `<g>`、Excel 每 U 一行、设备块按 `height` 逐行刷边框），`placeDevice` 还要从 U1 扫到柜顶。`Rack.units` 无上限时输一个大数就生成几十万个节点，浏览器直接卡死。
+- 唯一来源 `core/src/limits.ts`：`MAX_RACK_UNITS=60`、`DEFAULT_RACK_UNITS=42`、`isValidRackUnits`（校验）、`clampRackUnits` / `rackUnitsOf`（渲染与扫描兜底）。其余规划数值上限同源：VLAN 1-4094、链路长度 10000m、批量数量 1-256。
+- **clamp 只夹显示与扫描，绝不写回 `Project`**：越界由 `validateProject` 报 error（机柜「总 U 数非法」、设备「超过物理上限」——机柜 U 数与设备 U 位同时写大数时「超出机柜」判不出来，必须按物理上限单独点名）；`RackView` 横幅点名、卡头保留原始 U 数并标「按 60U 显示」、越界设备不画并在图上写「未绘制」、越界未修正时禁用 Excel 导出。静默把 999999 改成 60 存起来等于抹掉「填错了」，下次导出还是错的。
+- 录入侧必须硬拒：HTML `min/max` 只管 spinner 与表单校验，手输仍触发 `onChange`；超范围**不写回**（受控输入框回弹）并写明原因。成功保存要 `setNotice('')`——否则上一条「超限未保存」还挂着，看着像这次也没生效（CDP 实测过）。
+- `deviceFitsRack(d, units)` 供渲染器过滤越界设备；`fillRackSheet` 的 `maxUnits`、`layout.ts` 三处边界、表单缩容检查都从 `Math.max(...arr)` 改 `reduce`，避免清单过大时展开参数栈溢出（同类「量大卡死」）。
+- 同类输入排查结论：参考配置 VLAN 区间展开限 4094、型号端口组数量来自固定目录、`AddressPool` 按需取址不一次展开、线缆取档用 `find`、批量 `count` 在展开前拦 1-256，均已有防护；`Link.vlan` 此前 core 无范围校验，本轮补上。

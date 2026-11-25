@@ -132,7 +132,8 @@ export interface Datacenter {
 export interface Rack {
   id: string
   name: string
-  units: number // 总 U 数，常见 42
+  /** 总 U 数，常见 42。物理上限 60U，见 limits.ts 的 MAX_RACK_UNITS / isValidRackUnits */
+  units: number
   az: string // 所属 AZ id
   /**
    * 机房与房间号挂在机柜上，不挂设备。

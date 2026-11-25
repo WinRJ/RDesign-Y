@@ -61,7 +61,9 @@ export function layoutTopology(project: Project): { nodes: TopoNode[]; edges: To
 
   const nodes: TopoNode[] = []
   const layerKeys = [...layers.keys()].sort((a, b) => a - b)
-  const maxPerLayer = Math.max(...[...layers.values()].map((v) => v.length), 1)
+  // reduce 而非 Math.max(...arr)：设备清单很大时把数组展开成参数会栈溢出。
+  // 三处尺寸计算统一按这个写法，避免「机柜侧改了、拓扑侧还留着一个」。
+  const maxPerLayer = [...layers.values()].reduce((m, v) => Math.max(m, v.length), 1)
   const width = maxPerLayer * (NODE_W + COL_GAP) + COL_GAP
 
   layerKeys.forEach((layerIdx, rowIdx) => {
@@ -90,7 +92,7 @@ export function layoutTopology(project: Project): { nodes: TopoNode[]; edges: To
 
   // 画布尺寸取「自动布局宽」与「实际用到的最右/最下边界」的较大者：
   // 手动拖到画布外的节点也不会被裁掉。
-  const maxY = Math.max(...nodes.map((n) => n.y), 0) + NODE_H + 60
-  const maxX = Math.max(...nodes.map((n) => n.x + NODE_W), width)
+  const maxY = nodes.reduce((m, n) => Math.max(m, n.y), 0) + NODE_H + 60
+  const maxX = nodes.reduce((m, n) => Math.max(m, n.x + NODE_W), width)
   return { nodes, edges, width: maxX + 40, height: maxY }
 }

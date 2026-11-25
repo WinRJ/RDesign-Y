@@ -22,6 +22,10 @@ import {
   resolveDrop,
   roomOf,
   unplacedDevices,
+  clampRackUnits,
+  isValidRackUnits,
+  deviceFitsRack,
+  MAX_RACK_UNITS,
 } from '@rdesign/core'
 import { downloadSvg, downloadXlsx } from '@/lib/export'
 import { Button } from '@/components/ui/button'
@@ -98,11 +102,14 @@ function dropTargetAt(
   if (!hit) return null
   const p = toUser(hit.svg, x, y)
   if (!p) return null
+  // 与 core 的 resolveDrop、渲染网格用同一个夹取后的 U 数：脏数据里 units 很大时，
+  // 页面画的是 60U，落点换算若还按原值算，指针在柜顶就会落到 U99998 去。
+  const units = clampRackUnits(hit.rack.units)
   const rowFromTop = Math.floor((p.y - PAD_T) / U_H)
-  const slotU = hit.rack.units - rowFromTop // 指针所在那一格的 U
-  const topU = Math.min(hit.rack.units, Math.max(1, slotU + st.offU))
+  const slotU = units - rowFromTop // 指针所在那一格的 U
+  const topU = Math.min(units, Math.max(1, slotU + st.offU))
   const res = resolveDrop(project, hit.rack.id, topU, st.height, st.deviceId)
-  const fallbackU = Math.max(1, Math.min(hit.rack.units - st.height + 1, topU - st.height + 1))
+  const fallbackU = Math.max(1, Math.min(units - st.height + 1, topU - st.height + 1))
   return {
     rackId: hit.rack.id,
     topU,
@@ -133,10 +140,14 @@ const RackSvg = memo(function RackSvg({
   onDevicePointerDown: (e: React.PointerEvent, device: Device) => void
 }) {
   const svgRef = useRef<SVGSVGElement>(null)
-  const devs = project.devices
-    .filter((d) => d.rack === rack.id)
-    .sort((a, b) => b.u - a.u)
-  const h = rack.units * U_H + PAD_T + PAD_B
+  // 只按夹取后的有效 U 数画：数据里 units=999999 会逐 U 生成几十万个 <g>，浏览器当场卡死。
+  // 越界的设备（u / height 超出柜顶或非法）不画，否则会算出负 y 与超高设备块；
+  // 这类数据由页面顶部与 validateProject 点名，不静默改数据。
+  const units = clampRackUnits(rack.units)
+  const all = project.devices.filter((d) => d.rack === rack.id)
+  const devs = all.filter((d) => deviceFitsRack(d, units)).sort((a, b) => b.u - a.u)
+  const skipped = all.length - devs.length
+  const h = units * U_H + PAD_T + PAD_B
   const w = RACK_W + PAD_L + PAD_R
 
   return (
@@ -144,7 +155,21 @@ const RackSvg = memo(function RackSvg({
       <div className="mb-2 flex items-center justify-between">
         <div>
           <span className="font-mono text-sm font-semibold text-slate-900">{rack.name}</span>
-          <span className="text-muted-foreground ml-2 font-mono text-xs">{rack.units}U</span>
+          {/* 卡头保留数据里的原始 U 数：越界时明确写「按 60U 显示」，
+              悄悄改成 60 会让人以为数据本来就是 60U，错误就查不出来了 */}
+          <span className="text-muted-foreground ml-2 font-mono text-xs">
+            {rack.units}U
+            {!isValidRackUnits(rack.units) && (
+              <span className="text-destructive ml-1" title={`机柜 U 数须为 1-${MAX_RACK_UNITS} 的整数`}>
+                （越界，按 {units}U 显示）
+              </span>
+            )}
+          </span>
+          {skipped > 0 && (
+            <span className="text-destructive ml-2 font-mono text-[10px]" title="U 位或高度超出机柜有效范围，未绘制">
+              {skipped} 台设备越界未画
+            </span>
+          )}
           {/* 房间号不在这里：它属于机房（一个机房一个房间号），十几台柜逐行印同一个
               `A-201` 既重复又让人以为每台柜各有一个房间号。房间号移到上面的机房分组标题 */}
         </div>
@@ -169,11 +194,11 @@ const RackSvg = memo(function RackSvg({
           viewBox={`0 0 ${w} ${h}`}
           className="min-w-full"
         >
-          <rect x={PAD_L} y={PAD_T} width={RACK_W} height={rack.units * U_H} fill="#F0F5FF" stroke="#91CAFF" />
-          {/* U 位网格与编号 */}
-          {Array.from({ length: rack.units }, (_, i) => {
-            const u = rack.units - i
-            const y = uToY(rack.units, u)
+          <rect x={PAD_L} y={PAD_T} width={RACK_W} height={units * U_H} fill="#F0F5FF" stroke="#91CAFF" />
+          {/* U 位网格与编号：长度固定 ≤ 60，脏数据不会生成海量 DOM */}
+          {Array.from({ length: units }, (_, i) => {
+            const u = units - i
+            const y = uToY(units, u)
             return (
               <g key={u}>
                 <line x1={PAD_L} y1={y} x2={PAD_L + RACK_W} y2={y} stroke="#D6E4FF" strokeWidth="1" />
@@ -186,7 +211,7 @@ const RackSvg = memo(function RackSvg({
               </g>
             )
           })}
-          <line x1={PAD_L} y1={PAD_T + rack.units * U_H} x2={PAD_L + RACK_W} y2={PAD_T + rack.units * U_H} stroke="#CBD5E1" />
+          <line x1={PAD_L} y1={PAD_T + units * U_H} x2={PAD_L + RACK_W} y2={PAD_T + units * U_H} stroke="#CBD5E1" />
           <text x={PAD_L + RACK_W / 2} y={20} textAnchor="middle" fill="#111827" fontSize="13" fontWeight="600" fontFamily="ui-monospace,monospace">
             {rack.name} 机柜上架图
           </text>
@@ -196,7 +221,7 @@ const RackSvg = memo(function RackSvg({
             <g pointerEvents="none">
               <rect
                 x={PAD_L + 2}
-                y={uToY(rack.units, target.u + target.height - 1) + 1}
+                y={uToY(units, target.u + target.height - 1) + 1}
                 width={RACK_W - 4}
                 height={target.height * U_H - 2}
                 rx="2"
@@ -207,7 +232,7 @@ const RackSvg = memo(function RackSvg({
               />
               <text
                 x={PAD_L + RACK_W / 2}
-                y={uToY(rack.units, target.u + target.height - 1) + target.height * U_H / 2 + 3.5}
+                y={uToY(units, target.u + target.height - 1) + target.height * U_H / 2 + 3.5}
                 textAnchor="middle"
                 fill={target.ok ? '#0B4FCC' : '#B91C1C'}
                 fontSize="10"
@@ -221,7 +246,7 @@ const RackSvg = memo(function RackSvg({
           {/* 设备块：文字按块高取舍——1U 块（18px）放不下两行，
               低于 14px 连设备名都不写，宁可不显示也不让文字溢出设备块 */}
           {devs.map((d) => {
-            const y = uToY(rack.units, d.u + d.height - 1)
+            const y = uToY(units, d.u + d.height - 1)
             const bh = d.height * U_H
             const color = TYPE_COLORS[d.type] ?? TYPE_COLORS.other
             // 冲突设备描红：两块同 U 的设备会叠在一起，只靠名字看不出来谁压了谁，
@@ -277,6 +302,16 @@ export default function RackView({
   const conflicts = useMemo(() => rackConflicts(project), [project])
   const unplaced = useMemo(() => unplacedDevices(project), [project])
   const conflictIds = useMemo(() => new Set(conflicts.flatMap((c) => [c.a, c.b])), [conflicts])
+  // 脏数据兜底：老 localStorage / 手写 YAML 里可能还留着超大 U 数或越界设备。
+  // 视图按 60U 画、越界设备跳过，但必须点名——不点名就等于静默丢数据。
+  const invalidRacks = useMemo(() => project.racks.filter((r) => !isValidRackUnits(r.units)), [project.racks])
+  const invalidSlotDevices = useMemo(() => {
+    const byId = new Map(project.racks.map((r) => [r.id, r]))
+    return project.devices.filter((d) => {
+      const rack = byId.get(d.rack)
+      return rack !== undefined && !deviceFitsRack(d, clampRackUnits(rack.units))
+    })
+  }, [project])
 
   /**
    * 机房分组的房间号：机房级优先（目录里那个值），兜底取该组第一台柜的遗留柜级值。
@@ -421,7 +456,7 @@ export default function RackView({
       if (svg && rack) {
         const p = toUser(svg, e.clientX, e.clientY)
         if (p) {
-          const topY = uToY(rack.units, device.u + device.height - 1)
+          const topY = uToY(clampRackUnits(rack.units), device.u + device.height - 1)
           offU = Math.max(0, Math.min(device.height - 1, Math.floor((p.y - topY) / U_H)))
         }
       }
@@ -467,6 +502,28 @@ export default function RackView({
         </div>
       )}
 
+      {(invalidRacks.length > 0 || invalidSlotDevices.length > 0) && (
+        <div className="mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900">
+          <div className="mb-1 flex items-center gap-1.5 font-mono text-xs font-semibold">
+            <TriangleAlert className="h-3.5 w-3.5" />
+            数据 U 位越界（机柜 {invalidRacks.length} 个 / 设备 {invalidSlotDevices.length} 台）
+          </div>
+          <ul className="space-y-0.5 font-mono text-[11px]">
+            {invalidRacks.slice(0, 8).map((r) => (
+              <li key={r.id}>机柜 {r.name} 的 U 数 {String(r.units)} 非法（须为 1-{MAX_RACK_UNITS} 的整数）</li>
+            ))}
+            {invalidRacks.length > 8 && <li>…另有 {invalidRacks.length - 8} 个机柜</li>}
+            {invalidSlotDevices.slice(0, 8).map((d) => (
+              <li key={d.id}>设备 {d.name}：U{String(d.u)} 起 {String(d.height)}U 超出所在机柜的有效范围</li>
+            ))}
+            {invalidSlotDevices.length > 8 && <li>…另有 {invalidSlotDevices.length - 8} 台设备</li>}
+          </ul>
+          <p className="mt-1 font-mono text-[11px]">
+            上架图按 {MAX_RACK_UNITS}U 上限显示，越界设备不画；数据没有被改动，请到「表单」修正（校验也会报 error）。
+          </p>
+        </div>
+      )}
+
       {unplaced.length > 0 && (
         <div className="border-muted-foreground/40 bg-muted/40 text-foreground mb-3 rounded border px-3 py-2">
           <div className="mb-1 font-mono text-xs font-semibold">
@@ -493,8 +550,14 @@ export default function RackView({
           variant="outline"
           size="sm"
           className="gap-1.5"
-          disabled={conflicts.length > 0}
-          title={conflicts.length > 0 ? '先解决 U 位冲突：Excel 里两个设备块会争同一批单元格' : undefined}
+          disabled={conflicts.length > 0 || invalidRacks.length > 0 || invalidSlotDevices.length > 0}
+          title={
+            conflicts.length > 0
+              ? '先解决 U 位冲突：Excel 里两个设备块会争同一批单元格'
+              : invalidRacks.length > 0 || invalidSlotDevices.length > 0
+                ? '先修正越界的 U 数与设备 U 位：Excel 上架图会漏画这些设备'
+                : undefined
+          }
           onClick={async () => downloadXlsx(`${project.name}-上架图.xlsx`, await renderRackXlsx(project))}
         >
           <Download className="h-3.5 w-3.5" /> 导出 Excel（全部机柜）
@@ -503,8 +566,8 @@ export default function RackView({
           <MoveVertical className="h-3.5 w-3.5" />
           按住设备块拖动：柜内换 U 位 / 拖到别的机柜；Esc 取消
         </span>
-        {conflicts.length > 0 && (
-          <span className="text-destructive font-mono text-[11px]">冲突未解决时不能导出：先按上面的清单改 U 位</span>
+        {(conflicts.length > 0 || invalidRacks.length > 0 || invalidSlotDevices.length > 0) && (
+          <span className="text-destructive font-mono text-[11px]">数据未修正前不能导出：先按上面的清单改 U 位 / U 数</span>
         )}
       </div>
 
