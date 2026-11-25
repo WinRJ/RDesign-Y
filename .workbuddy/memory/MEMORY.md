@@ -16,7 +16,7 @@
 - RDesign — 云平台交付规划系统；根 `C:\Users\62523\RDesign-Y`；分支 `Y`（跟踪 `origin/Y`），远端 `github.com/WinRJ/RDesign-Y`（private）。2026-11-22 接入 WorkBuddy。RJ 是云平台 / IDC 交付运维工程师。
 - **提交范围全量**：代码、文档、`.workbuddy/` 记忆与规则、生成物全进 Git。曾把文档排除出 Git，当日已撤销，别再改回去。唯一前置是脱敏红线。
 - **不重建 git 历史**：一律增量提交，常规提交不用 `--force`。重建只用于敏感内容已进远端的一次性补救（2026-11-25 做过，旧历史备份在 `../RDesign-备份/`）。
-- **推送**：沙箱内 push 被拦就申请绕过沙箱。**命令尾注不可信**，判据是 `git ls-remote origin refs/heads/Y` 与 `git rev-parse Y` 的 sha 一致。
+- **推送**：沙箱内 push 被拦就申请绕过沙箱。**命令尾注不可信**，判据是 `git ls-remote origin refs/heads/Y` 与 `git rev-parse Y` 的 sha 一致。若返回 `CONNECT tunnel failed, response 502`（环境注入的 `https_proxy` 端口失效），本机可用代理是 `127.0.0.1:7897`，用 `git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 push origin Y` 单命令指定，不改全局配置（2026-11-26 实测救回一次）。
 - 批量操作遇「模型可能在重复操作」类提示时直接继续。
 
 ## 架构红线（不可破）
