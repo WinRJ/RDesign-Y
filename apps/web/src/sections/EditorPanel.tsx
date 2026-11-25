@@ -187,7 +187,7 @@ function SubPanel({ project, setProject, form }: Omit<Props, 'activeTab'> & { fo
  * 「网络规划表」这个名字。网段最终会体现在互联地址表与网络设备信息表的取数上，
  * 但那是接线逻辑，写进表单提示只会随改动过期。
  */
-function NetworksSection({ project, patch }: { project: Project; patch: (fn: (p: Project) => Project) => void }) {
+function NetworksList({ project, patch }: { project: Project; patch: (fn: (p: Project) => Project) => void }) {
   const segments = project.networks ?? []
   const deviceNames = project.devices.map((d) => d.name)
 
@@ -201,7 +201,13 @@ function NetworksSection({ project, patch }: { project: Project; patch: (fn: (p:
     }))
 
   return (
-    <Section title={`网段 ${segments.length}`} onAdd={add}>
+    <>
+      <div className="flex items-center justify-between">
+        <span className="text-muted-foreground font-mono text-[11px]">网段 {segments.length}</span>
+        <Button variant="ghost" size="sm" className="h-6 gap-1 px-2 text-xs" onClick={add}>
+          <Plus className="h-3 w-3" /> 网段
+        </Button>
+      </div>
       {segments.length === 0 && (
         <p className="text-muted-foreground font-mono text-[11px] leading-relaxed">
           还没有网段。一个网段一行：平面、VLAN、CIDR、网关、由哪台设备终结。
@@ -214,32 +220,15 @@ function NetworksSection({ project, patch }: { project: Project; patch: (fn: (p:
         const orphan = !!s.terminatedBy && !deviceNames.includes(s.terminatedBy)
         return (
           <div key={s.id} className="border-border space-y-1.5 rounded border p-2">
+            {/* 地址单独一行：面板只有 300px，网络信息又是三级缩进，把 CIDR 塞在
+                「平面 + VLAN + 删除」同一行只剩 40px——「10.10.0.0/24」显示成「10.10」，
+                而这恰恰是最不能看错的一列 */}
             <div className="flex items-center gap-1.5">
-              <Select value={s.plane} onValueChange={(v) => update(s.id, { plane: v as NetPlane })}>
-                <SelectTrigger className={`${inputCls} w-20`} title={NET_PLANE_LABEL[s.plane]}>
-                  {/* 触发器只显示平面代号：中文标签描述长（「管理网（融合结构含…）」），
-                      塞进 96px 会把同一行的 VLAN 与网段挤没。下拉里给全称。 */}
-                  <SelectValue>{s.plane}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {NET_PLANES.map((p) => (
-                    <SelectItem key={p} value={p} className="font-mono text-xs">
-                      {p} · {NET_PLANE_LABEL[p]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
               <Input
-                className={`${inputCls} w-16`}
-                type="number"
-                value={s.vlan ?? ''}
-                placeholder="VLAN"
-                onChange={(e) => update(s.id, { vlan: e.target.value ? parseInt(e.target.value) : undefined })}
-              />
-              <Input
-                className={`${inputCls} flex-1 ${s.cidr && !cidrOk ? badCls : ''}`}
+                className={`${inputCls} min-w-0 flex-1 ${s.cidr && !cidrOk ? badCls : ''}`}
                 value={s.cidr}
                 placeholder="10.89.12.0/24"
+                title={s.cidr || 'CIDR'}
                 onChange={(e) => update(s.id, { cidr: e.target.value })}
               />
               <Button
@@ -252,25 +241,42 @@ function NetworksSection({ project, patch }: { project: Project; patch: (fn: (p:
               </Button>
             </div>
             <div className="flex items-center gap-1.5">
+              <Select value={s.plane} onValueChange={(v) => update(s.id, { plane: v as NetPlane })}>
+                <SelectTrigger className={`${inputCls} w-20 shrink-0`} title={NET_PLANE_LABEL[s.plane]}>
+                  {/* 触发器只显示平面代号：中文标签描述长（「管理网（融合结构含…）」），
+                      塞进 80px 会把同一行的 VLAN 挤没。下拉里给全称。
+                      80px 是「biz-inner」这种最长代号的宽度，再窄就只剩「biz-inn」 */}
+                  <SelectValue>{s.plane}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {NET_PLANES.map((p) => (
+                    <SelectItem key={p} value={p} className="font-mono text-xs">
+                      {p} · {NET_PLANE_LABEL[p]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <Input
-                className={`${inputCls} w-28 ${gatewayBad ? badCls : ''}`}
+                className={`${inputCls} w-14 shrink-0`}
+                type="number"
+                value={s.vlan ?? ''}
+                placeholder="VLAN"
+                title="VLAN"
+                onChange={(e) => update(s.id, { vlan: e.target.value ? parseInt(e.target.value) : undefined })}
+              />
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Input
+                className={`${inputCls} min-w-0 flex-1 ${gatewayBad ? badCls : ''}`}
                 value={s.gateway ?? ''}
                 placeholder="网关"
                 onChange={(e) => update(s.id, { gateway: e.target.value || undefined })}
               />
-              <Input
-                className={`${inputCls} flex-1`}
-                value={s.usage ?? ''}
-                placeholder="用途（进 LLD）"
-                onChange={(e) => update(s.id, { usage: e.target.value || undefined })}
-              />
-            </div>
-            <div className="flex items-center gap-1.5">
               <Select
                 value={s.terminatedBy ?? NONE}
                 onValueChange={(v) => update(s.id, { terminatedBy: v === NONE ? undefined : v })}
               >
-                <SelectTrigger className={`${inputCls} w-36`}><SelectValue placeholder="终结设备" /></SelectTrigger>
+                <SelectTrigger className={`${inputCls} min-w-0 flex-1`}><SelectValue placeholder="终结设备" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value={NONE} className="font-mono text-xs">未指定</SelectItem>
                   {deviceNames.map((n) => (
@@ -278,8 +284,18 @@ function NetworksSection({ project, patch }: { project: Project; patch: (fn: (p:
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+            {/* 用途与备注各占一半：用途是中文短语（「服务器带内管理」），
+                挤在平面+VLAN 那一行只剩 70px，显示成「服务器带」 */}
+            <div className="flex items-center gap-1.5">
               <Input
-                className={`${inputCls} flex-1`}
+                className={`${inputCls} min-w-0 flex-1`}
+                value={s.usage ?? ''}
+                placeholder="用途（进 LLD）"
+                onChange={(e) => update(s.id, { usage: e.target.value || undefined })}
+              />
+              <Input
+                className={`${inputCls} min-w-0 flex-1`}
                 value={s.desc ?? ''}
                 placeholder="备注"
                 onChange={(e) => update(s.id, { desc: e.target.value || undefined })}
@@ -299,14 +315,232 @@ function NetworksSection({ project, patch }: { project: Project; patch: (fn: (p:
           </div>
         )
       })}
-    </Section>
+    </>
   )
 }
 
 // ———————————————— 项目 ————————————————
 
+/**
+ * 表单里的层级节点：Region（二级）→ AZ（三级）→ 机房（四级），网络信息与 AZ 同级。
+ *
+ * 为什么用「缩进 + 折叠」而不是每层加一条标题横条：右侧栏只有 300px 宽，
+ * 一条横条（内边距 + 大字 + 边框）就要吃掉 30px，三层叠下来字段就没地方放了。
+ * 缩进本身已经在说从属关系，横条只保留在项目级。
+ *
+ * 默认展开：层级是用来「看清楚现在有什么」的，一进来全折叠等于多一次点击。
+ */
+function FormNode({
+  level,
+  title,
+  meta,
+  actions,
+  children,
+  defaultOpen = true,
+}: {
+  level: 2 | 3 | 4
+  title: React.ReactNode
+  meta?: React.ReactNode
+  actions?: React.ReactNode
+  children: React.ReactNode
+  defaultOpen?: boolean
+}) {
+  const [open, setOpen] = useState(defaultOpen)
+  const indent = level === 2 ? '' : level === 3 ? 'ml-2' : 'ml-4'
+  return (
+    <div className={`${indent} border-border rounded border`}>
+      <div className="flex items-center gap-1 px-1 py-1">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          aria-label={open ? '收起' : '展开'}
+          className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+        >
+          {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+        </button>
+        <div className="flex min-w-0 flex-1 items-center gap-1">{title}</div>
+        {meta}
+        {actions}
+      </div>
+      {open && <div className="space-y-1.5 px-1.5 pb-1.5">{children}</div>}
+    </div>
+  )
+}
+
 function ProjectForm({ project, setProject }: Omit<Props, 'activeTab'>) {
   const patch = (fn: (p: Project) => Project) => setProject(fn(project))
+  // 删除 Region / AZ 之后要说清楚「哪些东西失去了归属」。表单即时写回、没有撤销，
+  // 只把行删掉而不说明，用户无法判断那几台机柜是丢了还是变成待指定。
+  const [notice, setNotice] = useState('')
+
+  const regionIds = new Set(project.regions.map((r) => r.id))
+  // AZ 的 region 为空或指向已删除的 Region 时不兜住，这几条 AZ 连同上挂的机房、机柜
+  // 会从表单里整块消失，页面也不报错——与「设备没有机柜」同一类：用户只会以为数据丢了。
+  const orphanAzs = project.azs.filter((az) => !regionIds.has(az.region))
+  const firstRegion = project.regions[0]
+  const azsOfRegion = (region: string) => project.azs.filter((a) => a.region === region)
+  const racksOfAz = (az: string) => project.racks.filter((r) => r.az === az)
+
+  const addRegion = () =>
+    patch((p) => ({ ...p, regions: [...p.regions, { id: uid('region'), name: `Region-${p.regions.length + 1}` }] }))
+
+  const deleteRegion = (id: string, name: string) => {
+    const azs = azsOfRegion(id)
+    patch((p) => ({ ...p, regions: p.regions.filter((r) => r.id !== id) }))
+    setNotice(
+      azs.length
+        ? `Region「${name}」已删除：${azs.length} 个 AZ（${azs.map((a) => a.name).join('、')}）失去归属，已列在「未归属 Region」下，需重新指定`
+        : `Region「${name}」已删除`,
+    )
+  }
+
+  const addAz = (region: string) =>
+    patch((p) => ({ ...p, azs: [...p.azs, { id: uid('az'), name: `AZ-${p.azs.length + 1}`, region }] }))
+
+  const deleteAz = (azId: string, azName: string) => {
+    const racks = racksOfAz(azId)
+    const dcs = datacentersOfAz(project, azId).length
+    patch((p) => ({
+      ...p,
+      azs: p.azs.filter((x) => x.id !== azId),
+      datacenters: (p.datacenters ?? []).filter((d) => d.az !== azId),
+    }))
+    setNotice(
+      `AZ「${azName}」已删除：${dcs} 个机房一并移除` +
+        (racks.length ? `；${racks.length} 个机柜（${racks.map((r) => r.name).join('、')}）的 AZ 已不存在，需重新指定` : ''),
+    )
+  }
+
+  const addDatacenter = (az: string) =>
+    patch((p) => ensureDatacenter(p, az, `机房-${datacentersOfAz(project, az).length + 1}`))
+
+  const deleteDatacenter = (az: string, name: string) => {
+    const { project: next, cleared } = removeDatacenter(project, az, name)
+    setProject(next)
+    setNotice(
+      cleared
+        ? `机房「${name}」已删除：${cleared} 个机柜改为未分配机房（柜内设备未动）`
+        : `机房「${name}」已删除`,
+    )
+  }
+
+  /** 一个 AZ 节点连同它的机房行。写成闭包函数而不是组件：内联组件每次渲染都是新类型，输入框会失焦 */
+  const renderAz = (az: { id: string; name: string }) => {
+    const dcs = datacentersOfAz(project, az.id)
+    const racks = racksOfAz(az.id)
+    const loose = racks.filter((r) => !(r.datacenter ?? '').trim()).length
+    return (
+      <FormNode
+        key={az.id}
+        level={3}
+        title={
+          <Input
+            className={`${inputCls} min-w-0 flex-1`}
+            value={az.name}
+            onChange={(e) => patch((p) => ({ ...p, azs: p.azs.map((x) => (x.id === az.id ? { ...x, name: e.target.value } : x)) }))}
+            placeholder="AZ 名称"
+          />
+        }
+        meta={<span className="text-muted-foreground shrink-0 font-mono text-[10px]">{dcs.length} 机房</span>}
+        actions={
+          <>
+            <Button variant="ghost" size="sm" className="h-6 gap-1 px-1.5 text-xs" onClick={() => addDatacenter(az.id)}>
+              <Plus className="h-3 w-3" /> 机房
+            </Button>
+            <Button variant="ghost" size="sm" className="h-6 w-6 shrink-0 p-0 text-slate-400 hover:text-red-600"
+              onClick={() => deleteAz(az.id, az.name)}>
+              <Trash2 className="h-3 w-3" />
+            </Button>
+          </>
+        }
+      >
+        {dcs.length === 0 && (
+          <p className="text-muted-foreground font-mono text-[10px]">还没有机房：点上面的「+ 机房」添加</p>
+        )}
+        {/* 归属 Region：树里已经表达了从属，但这个下拉是两个用途——把 AZ 挪到别的 Region，
+            以及给「未归属 Region」里的 AZ 重新指定归属。只有一个 Region 且已归属时不必出现，
+            那是重复信息；一个 Region 都没有时也不出现（没有可选项，下拉会是空的）。 */}
+        {(project.regions.length > 1 || !regionIds.has(az.region)) && project.regions.length > 0 && (
+          <div className="ml-4 flex items-center gap-1.5">
+            <span className="text-muted-foreground shrink-0 font-mono text-[10px]">归属</span>
+            <Select
+              value={regionIds.has(az.region) ? az.region : NONE}
+              onValueChange={(v) =>
+                patch((p) => ({ ...p, azs: p.azs.map((x) => (x.id === az.id ? { ...x, region: v === NONE ? '' : v } : x)) }))
+              }
+            >
+              <SelectTrigger className={`${inputCls} min-w-0 flex-1`}><SelectValue placeholder="未归属" /></SelectTrigger>
+              <SelectContent>
+                {project.regions.map((r) => (
+                  <SelectItem key={r.id} value={r.id} className="font-mono text-xs">{r.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+        {dcs.map((name) => {
+          const n = racks.filter((r) => (r.datacenter ?? '').trim() === name).length
+          return (
+            <div key={name} className="ml-4 flex items-center gap-1.5">
+              <span className="text-muted-foreground shrink-0 font-mono text-[10px]">机房</span>
+              <DatacenterNameField
+                value={name}
+                onCommit={(v) => {
+                  patch((p) => renameDatacenter(p, az.id, name, v))
+                  setNotice(`机房「${name}」改名为「${v}」，该机房下 ${n} 个机柜已同步`)
+                }}
+              />
+              <span className="text-muted-foreground shrink-0 font-mono text-[10px]">{n} 柜</span>
+              <Button variant="ghost" size="sm" className="h-6 w-6 shrink-0 p-0 text-slate-400 hover:text-red-600"
+                onClick={() => deleteDatacenter(az.id, name)}>
+                <Trash2 className="h-3 w-3" />
+              </Button>
+            </div>
+          )
+        })}
+        {loose > 0 && (
+          <p className="ml-4 font-mono text-[10px] text-amber-600">
+            {loose} 个机柜未分配机房（在上架图里给机柜指定）
+          </p>
+        )}
+      </FormNode>
+    )
+  }
+
+  /** 网络信息：结构 + 网段。数据是平台级的（`project.structure` / `project.networks`），
+   *  挂一个节点而不是每层复制一份——同一字段出现两个输入框，迟早填出两个值。
+   *  level 传参：正常挂在 Region 下（三级），没有 Region 时退到二级，不能跟着消失 */
+  const renderNetworkInfo = (level: 2 | 3) => (
+    <FormNode
+      level={level}
+      title={<span className="font-mono text-[11px] font-semibold text-slate-600">网络信息</span>}
+      meta={<span className="text-muted-foreground shrink-0 font-mono text-[10px]">平台级</span>}
+    >
+      {/* 网络结构是 VLAN 集合的判据，缺了就只能报缺口——不按角色名猜 */}
+      <Select
+        value={project.structure ?? NONE}
+        onValueChange={(v) => patch((p) => ({ ...p, structure: v === NONE ? undefined : (v as NetworkStructure) }))}
+      >
+        <SelectTrigger className={`${inputCls} w-full`}>
+          <SelectValue placeholder="网络结构（未指定）" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={NONE} className="font-mono text-xs">未指定</SelectItem>
+          {NETWORK_STRUCTURES.map((s) => (
+            <SelectItem key={s} value={s} className="font-mono text-xs">
+              {STRUCTURE_LABEL[s]}（{s}）
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <p className="text-muted-foreground font-mono text-[10px] leading-relaxed">
+        结构决定 VLAN 组织：三网分离时管理网接入交换机只有 89/91，融合才带业务与存储 VLAN。
+        全项目共用一份，不随 Region 分叉。
+      </p>
+      <NetworksList project={project} patch={patch} />
+    </FormNode>
+  )
 
   return (
     <div>
@@ -319,88 +553,78 @@ function ProjectForm({ project, setProject }: Omit<Props, 'activeTab'>) {
         />
         <p className="text-muted-foreground font-mono text-[11px] leading-relaxed">
           项目名称会显示在拓扑图、上架图、连线表和配置脚本的标题中。
-        </p>
-        {/* 网络结构是 VLAN 集合的判据，缺了就只能报缺口——不按角色名猜 */}
-        <Select
-          value={project.structure ?? NONE}
-          onValueChange={(v) => patch((p) => ({ ...p, structure: v === NONE ? undefined : (v as NetworkStructure) }))}
-        >
-          <SelectTrigger className={`${inputCls} w-full`}>
-            <SelectValue placeholder="网络结构（未指定）" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={NONE} className="font-mono text-xs">未指定</SelectItem>
-            {NETWORK_STRUCTURES.map((s) => (
-              <SelectItem key={s} value={s} className="font-mono text-xs">
-                {STRUCTURE_LABEL[s]}（{s}）
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <p className="text-muted-foreground font-mono text-[11px] leading-relaxed">
-          结构决定 VLAN 组织：三网分离时管理网接入交换机只有 89/91，融合才带业务与存储 VLAN。
+          网络结构与地址规划在下面的「网络信息」里。
         </p>
       </Section>
 
-      <Section
-        title={`Region ${project.regions.length}`}
-        onAdd={() =>
-          patch((p) => ({
-            ...p,
-            regions: [...p.regions, { id: uid('region'), name: `Region-${p.regions.length + 1}` }],
-          }))
-        }
-      >
-        {project.regions.map((r) => (
-          <div key={r.id} className="flex items-center gap-1.5">
-            <Input
-              className={`${inputCls} flex-1`}
-              value={r.name}
-              onChange={(e) => patch((p) => ({ ...p, regions: p.regions.map((x) => (x.id === r.id ? { ...x, name: e.target.value } : x)) }))}
-              placeholder="Region 名称"
-            />
-            <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-slate-400 hover:text-red-600"
-              onClick={() => patch((p) => ({ ...p, regions: p.regions.filter((x) => x.id !== r.id) }))}>
-              <Trash2 className="h-3 w-3" />
-            </Button>
-          </div>
+      <Section title={`Region ${project.regions.length}`} onAdd={addRegion}>
+        {notice && (
+          <p className="rounded border border-amber-200 bg-amber-50 p-1.5 font-mono text-[10px] leading-relaxed text-amber-700">
+            {notice}
+          </p>
+        )}
+        {project.regions.length === 0 && (
+          <p className="text-muted-foreground font-mono text-[11px] leading-relaxed">
+            还没有 Region：先加 Region，再在它下面加 AZ、机房。
+          </p>
+        )}
+        {project.regions.map((r, idx) => (
+          <FormNode
+            key={r.id}
+            level={2}
+            title={
+              <Input
+                className={`${inputCls} min-w-0 flex-1`}
+                value={r.name}
+                onChange={(e) => patch((p) => ({ ...p, regions: p.regions.map((x) => (x.id === r.id ? { ...x, name: e.target.value } : x)) }))}
+                placeholder="Region 名称"
+              />
+            }
+            meta={<span className="text-muted-foreground shrink-0 font-mono text-[10px]">{azsOfRegion(r.id).length} AZ</span>}
+            actions={
+              <>
+                <Button variant="ghost" size="sm" className="h-6 gap-1 px-1.5 text-xs" onClick={() => addAz(r.id)}>
+                  <Plus className="h-3 w-3" /> AZ
+                </Button>
+                <Button variant="ghost" size="sm" className="h-6 w-6 shrink-0 p-0 text-slate-400 hover:text-red-600"
+                  onClick={() => deleteRegion(r.id, r.name)}>
+                  <Trash2 className="h-3 w-3" />
+                </Button>
+              </>
+            }
+          >
+            {azsOfRegion(r.id).map((az) => renderAz(az))}
+            {azsOfRegion(r.id).length === 0 && (
+              <p className="text-muted-foreground ml-2 font-mono text-[10px]">还没有 AZ：点上面的「+ AZ」添加</p>
+            )}
+            {/* 网络信息与 AZ 同级，但只有一份（数据在项目上）。
+                放在第一个 Region 下：用户按「Region 下挂 AZ 与网络信息」的顺序找得到；
+                其余 Region 只留一行指引，避免同一份地址规划被复制成多份。 */}
+            {idx === 0 && renderNetworkInfo(3)}
+            {idx > 0 && (
+              <p className="ml-2 font-mono text-[10px] text-slate-400">
+                网络信息（结构 / 网段）是平台级的，统一在「{firstRegion?.name ?? 'Region 1'}」下维护
+              </p>
+            )}
+          </FormNode>
         ))}
-      </Section>
 
-      <Section
-        title={`AZ ${project.azs.length}`}
-        onAdd={() =>
-          patch((p) => ({
-            ...p,
-            azs: [...p.azs, { id: uid('az'), name: `AZ-${p.azs.length + 1}`, region: p.regions[0]?.id ?? '' }],
-          }))
-        }
-      >
-        {project.azs.map((az) => (
-          <div key={az.id} className="flex items-center gap-1.5">
-            <Input
-              className={`${inputCls} flex-1`}
-              value={az.name}
-              onChange={(e) => patch((p) => ({ ...p, azs: p.azs.map((x) => (x.id === az.id ? { ...x, name: e.target.value } : x)) }))}
-              placeholder="AZ 名称"
-            />
-            <Select value={az.region} onValueChange={(v) => patch((p) => ({ ...p, azs: p.azs.map((x) => (x.id === az.id ? { ...x, region: v } : x)) }))}>
-              <SelectTrigger className={`${inputCls} w-28`}><SelectValue placeholder="Region" /></SelectTrigger>
-              <SelectContent>
-                {project.regions.map((r) => (
-                  <SelectItem key={r.id} value={r.id} className="font-mono text-xs">{r.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button variant="ghost" size="sm" className="h-6 w-6 p-0 text-slate-400 hover:text-red-600"
-              onClick={() => patch((p) => ({ ...p, azs: p.azs.filter((x) => x.id !== az.id) }))}>
-              <Trash2 className="h-3 w-3" />
-            </Button>
-          </div>
-        ))}
-      </Section>
+        {orphanAzs.length > 0 && (
+          <FormNode
+            level={2}
+            title={<span className="font-mono text-[11px] text-amber-700">未归属 Region</span>}
+            meta={<span className="text-muted-foreground shrink-0 font-mono text-[10px]">{orphanAzs.length} AZ</span>}
+          >
+            <p className="font-mono text-[10px] leading-relaxed text-amber-700">
+              这些 AZ 的所属 Region 已被删除：机房与机柜都还在，把它们改挂到某个 Region 下即可。
+            </p>
+            {orphanAzs.map((az) => renderAz(az))}
+          </FormNode>
+        )}
 
-      <NetworksSection project={project} patch={patch} />
+        {/* 没有 Region 时网络信息不能跟着消失——结构缺了，VLAN 只能报缺口 */}
+        {project.regions.length === 0 && renderNetworkInfo(2)}
+      </Section>
     </div>
   )
 }
@@ -667,7 +891,7 @@ function RackForm({ project, setProject }: Omit<Props, 'activeTab'>) {
             以前机房名逐个机柜手填——同一机房写成「A 楼」「A栋」「A楼机房」三种，
             LLD 的机房列就分不清是几个机房；改名要挨个柜改，漏一个就多出一个机房。 */}
         <div className="flex items-center justify-between">
-          <span className="text-muted-foreground font-mono text-[11px]">机房（改名同步该机房下所有机柜）</span>
+          <span className="text-muted-foreground font-mono text-[11px]">机房（改名同步该机房下所有机柜；目录也可在「项目」页签按 AZ 维护）</span>
           <Button variant="ghost" size="sm" className="h-6 gap-1 px-2 text-xs" onClick={addDatacenter}>
             <Plus className="h-3 w-3" /> 机房
           </Button>
