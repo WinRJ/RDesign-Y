@@ -63,9 +63,104 @@ export function datacenterGroups(project: Project): DatacenterGroup[] {
   const known = new Set(project.azs.map((a) => a.id))
   const orphans = project.racks.filter((r) => !known.has(r.az))
   if (orphans.length) {
-    groups.push({ az: '', azName: '（未知 AZ）', datacenter: '', racks: orphans })
+    // 未知 AZ 的机柜也按它自己记着的机房名分组：`removeAz` 只删机房目录、不清机柜上的
+    // `datacenter`，名字还在。一律并进「未分配机房」会让人以为机房名也丢了，
+    // 而实际上是 AZ 没了、机房名需要重新挂到某个 AZ 下。
+    const names: string[] = []
+    for (const r of orphans) {
+      const t = (r.datacenter ?? '').trim()
+      if (t && !names.includes(t)) names.push(t)
+    }
+    for (const name of names) {
+      groups.push({
+        az: '',
+        azName: '（未知 AZ）',
+        datacenter: name,
+        racks: orphans.filter((r) => (r.datacenter ?? '').trim() === name),
+      })
+    }
+    const loose = orphans.filter((r) => !(r.datacenter ?? '').trim())
+    if (loose.length) groups.push({ az: '', azName: '（未知 AZ）', datacenter: '', racks: loose })
   }
   return groups
+}
+
+/** 一个 AZ 下的一个机房（`name` 为 '' 表示这批机柜还没分配机房） */
+export interface RackTreeDatacenter {
+  name: string
+  racks: Rack[]
+}
+
+/** 上架图表单的一层 AZ 节点：AZ 编号独立成层，机柜挂到 AZ 下面的机房里 */
+export interface RackTreeAz {
+  /** AZ id；'' 表示机柜引用了不存在的 AZ（校验报 error，界面仍要显示） */
+  az: string
+  azName: string
+  datacenters: RackTreeDatacenter[]
+  /** 本 AZ 全部机柜（含未分配机房的），用于「N 柜」计数 */
+  racks: Rack[]
+}
+
+/**
+ * 表单用的三层树：AZ → 机房 → 机柜。
+ *
+ * 为什么不直接让界面按 `azs` 再套一层：分组规则只能有一份。这里只是在
+ * `datacenterGroups` 的结果上按 AZ 聚合，**不重写「哪些机房、哪些机柜归谁」**——
+ * 两套分组必然漂移，界面显示的机房数就会和 LLD 印出来的对不上。
+ *
+ * 与 `datacenterGroups` 的一处刻意差异：**没有机房的空 AZ 也要成节点**。
+ * 分组视图只产出「有内容的组」，拿它直接渲染会让刚建的 AZ 一刷新就消失，
+ * 用户会以为没存上（与「空机房不出现」同一类缺陷）。
+ */
+export function rackTree(project: Project): RackTreeAz[] {
+  const blocks: RackTreeAz[] = project.azs.map((az) => ({
+    az: az.id,
+    azName: az.name,
+    datacenters: [],
+    racks: [],
+  }))
+  for (const g of datacenterGroups(project)) {
+    let block = blocks.find((b) => b.az === g.az)
+    if (!block) {
+      // 「未知 AZ」组：机柜引用了已删除的 AZ，仍要画出来，否则这批机柜凭空消失
+      block = { az: g.az, azName: g.azName, datacenters: [], racks: [] }
+      blocks.push(block)
+    }
+    block.datacenters.push({ name: g.datacenter, racks: g.racks })
+    block.racks.push(...g.racks)
+  }
+  return blocks
+}
+
+/** 删一个 AZ 的结果：机柜不跟着删（柜里有设备台账），只失去所属 AZ */
+export interface AzRemoval {
+  project: Project
+  /** 一并移除的机房目录条目数 */
+  datacenters: number
+  /** 失去 AZ 的机柜（仍在 `project.racks` 里，等重新指定） */
+  racks: Rack[]
+}
+
+/**
+ * 删 AZ：AZ 与它名下的机房目录一起移除，**机柜与设备都不动**。
+ *
+ * 机柜的 `az` 留着旧 id 会落进 `rackTree` 的「未知 AZ」组——界面看得见、
+ * 校验报 error，正好是要让人去重新指定。反过来把机柜一起删掉就等于删设备台账。
+ * 表单（项目页签、上架图页签）与将来的其他入口都走这一份，别各写一个 filter。
+ */
+export function removeAz(project: Project, az: string): AzRemoval {
+  if (!az) return { project, datacenters: 0, racks: [] }
+  const racks = project.racks.filter((r) => r.az === az)
+  const dcs = (project.datacenters ?? []).filter((d) => d.az === az)
+  return {
+    project: {
+      ...project,
+      azs: project.azs.filter((x) => x.id !== az),
+      datacenters: (project.datacenters ?? []).filter((d) => d.az !== az),
+    },
+    datacenters: dcs.length,
+    racks,
+  }
 }
 
 /** 登记一个机房（已存在则原样返回，幂等） */

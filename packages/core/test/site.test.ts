@@ -6,7 +6,7 @@
 import { section, summary, test } from './harness'
 import assert from 'node:assert'
 import type { Project, Rack } from '../src/model'
-import { datacenterGroups, datacentersOfAz, ensureDatacenter, removeDatacenter, renameDatacenter } from '../src/site'
+import { datacenterGroups, datacentersOfAz, ensureDatacenter, rackTree, removeAz, removeDatacenter, renameDatacenter } from '../src/site'
 
 function rack(id: string, az: string, datacenter?: string): Rack {
   return { id, name: id, units: 42, az, datacenter }
@@ -122,6 +122,68 @@ test('登记机房幂等：重复登记不产生第二条', () => {
   assert.strictEqual(ensureDatacenter(p, 'a1', 'A 楼'), p)
   const next = ensureDatacenter(p, 'a1', 'B 楼')
   assert.deepStrictEqual(next.datacenters?.map((d) => d.name), ['A 楼', 'B 楼'])
+})
+
+section('AZ 树（AZ → 机房 → 机柜）')
+
+test('AZ 为第一层：机房顺序与分组视图一致，机柜落在自己机房下', () => {
+  const p = proj(
+    [rack('K1', 'a1', 'A 楼'), rack('K2', 'a1', 'B 楼'), rack('K3', 'a2', 'A 楼'), rack('K4', 'a1')],
+    [{ name: 'A 楼', az: 'a1' }, { name: 'B 楼', az: 'a1' }, { name: 'A 楼', az: 'a2' }],
+  )
+  const t = rackTree(p)
+  assert.deepStrictEqual(t.map((b) => b.azName), ['AZ1', 'AZ2'])
+  assert.deepStrictEqual(
+    t[0].datacenters.map((d) => `${d.name || '未分配'}=${d.racks.map((r) => r.id).join(',')}`),
+    ['A 楼=K1', 'B 楼=K2', '未分配=K4'],
+  )
+  // 计数用本 AZ 全部机柜（含未分配机房的），否则「4 柜」会显示成 3
+  assert.deepStrictEqual(t[0].racks.map((r) => r.id), ['K1', 'K2', 'K4'])
+  assert.deepStrictEqual(t[1].racks.map((r) => r.id), ['K3'])
+})
+
+test('没有机房的空 AZ 也要成节点（否则新建的 AZ 一刷新就像没存上）', () => {
+  const p = proj([], [])
+  const t = rackTree(p)
+  assert.strictEqual(t.length, 2)
+  assert.deepStrictEqual(t[0].datacenters, [])
+  assert.deepStrictEqual(t[0].racks, [])
+})
+
+test('机柜的 AZ 已不存在：AZ 树末尾给一个「未知 AZ」组，机柜不消失', () => {
+  const p = proj([rack('K9', 'az-typo', 'A 楼')])
+  const t = rackTree(p)
+  assert.strictEqual(t.length, 3)
+  assert.strictEqual(t[2].az, '')
+  assert.deepStrictEqual(t[2].racks.map((r) => r.id), ['K9'])
+  assert.deepStrictEqual(t[2].datacenters.map((d) => d.name), ['A 楼'])
+})
+
+section('删 AZ')
+
+test('删 AZ 同时移除机房目录，机柜与设备都留着等重新指定', () => {
+  const p = proj(
+    [rack('K1', 'a1', 'A 楼'), rack('K2', 'a2', 'A 楼')],
+    [{ name: 'A 楼', az: 'a1' }, { name: 'A 楼', az: 'a2' }],
+  )
+  const { project: next, datacenters, racks } = removeAz(p, 'a1')
+  assert.deepStrictEqual(next.azs.map((a) => a.id), ['a2'])
+  assert.deepStrictEqual(next.datacenters, [{ name: 'A 楼', az: 'a2' }])
+  assert.deepStrictEqual(next.racks.map((r) => r.id), ['K1', 'K2'])
+  assert.strictEqual(datacenters, 1)
+  assert.deepStrictEqual(racks.map((r) => r.id), ['K1'])
+  // 被留下的机柜进「未知 AZ」组，界面看得见、校验报 error
+  assert.strictEqual(rackTree(next).at(-1)?.az, '')
+})
+
+test('删不存在的 AZ：原样返回，不误伤别的 AZ 的机柜', () => {
+  const p = proj([rack('K1', 'a1', 'A 楼')], [{ name: 'A 楼', az: 'a1' }])
+  const r = removeAz(p, '')
+  assert.strictEqual(r.project, p)
+  assert.deepStrictEqual(r.racks, [])
+  const missing = removeAz(p, 'nope')
+  assert.deepStrictEqual(missing.project.racks.map((x) => x.id), ['K1'])
+  assert.deepStrictEqual(missing.project.datacenters, [{ name: 'A 楼', az: 'a1' }])
 })
 
 summary()

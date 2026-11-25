@@ -86,6 +86,7 @@ Node v22.22.2 / npm 10.9.7（≥20）；workspaces 依赖已安装。
 - `Project.networks`（`NetworkSegment`）是网段规划唯一数据源：plane / vlan / cidr / gateway / usage / terminatedBy。**`terminatedBy` 显式写设备名，不按角色猜**——VLAN 908 在两份真实规划里说法不一致。
 - `Device` 补 `sn` / `hardware` / `bmc` / `ips`；`Rack` 补 `datacenter` / `room`。
 - **机房是独立一层（2026-11-25）**：`Region → AZ → 机房 → 机柜 → 设备`。`Project.datacenters` 是目录，机柜上存机房**名**（`Rack.datacenter`，同 AZ 内唯一）不存 id；分组/改名/删除只在 `core/src/site.ts`，表单与上架图共用。**机柜卡里不许再出现「机房」输入框**——逐柜填会把同一机房写成三种写法、改名漏改就多出一个机房。房间号仍逐柜。`mgmtIp` 与 `ips.mgmt` 冲突 → error。
+- **上架图表单也是 AZ → 机房 → 机柜三层（2026-11-25 二次调整）**：AZ 编号独立成节点（+机房/删除），机房节点出「+机柜/删除」，机柜行 `房间号 / 机柜名 / U 数`（**房间号在机柜名前**）。分组只走 `rackTree`（内部调 `datacenterGroups`，**空 AZ 也成节点**，否则新建 AZ 一刷新就消失）；删 AZ 只走 `removeAz`（摘 AZ 与机房目录，机柜与设备保留、落进「未知 AZ」组），两页签共用。**机柜行不许再有 AZ 下拉**（只剩「未分配机房」的指定机房与「未知 AZ」的 AZ 两个修复口）——机柜归哪个 AZ 由机房决定，再给一个入口就是同一事实两个写入口。
 - 平面枚举在 `plane.ts`，IPv4/CIDR 判定在 `ip.ts`（`parseIpCidr`，避免与 switch/plan 的 `parseCidr` 撞名）。校验、LLD、交换机规划共用，**禁止再写第二套 `ipToInt`**。
 - `LLD_MODEL_GAPS` 现为空对象；`networks.test.ts` 断言示例项目 model 类缺口为 0，防止把新列写死 `TODO` 再塞进缺口清单。
 - 仍未做：`deriveIntents(project)`；`networks` 未被 LLD 与配置生成器消费。
