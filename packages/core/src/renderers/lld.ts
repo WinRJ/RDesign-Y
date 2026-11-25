@@ -286,11 +286,21 @@ const COL_WIDTH: Record<string, number> = {
 
 export type LldCell = string | number
 
-export interface LldTable {
-  key: LldDataSheetKey
+/**
+ * 任何能写进工作簿的表：只有名字、列、行三件事。
+ *
+ * 单独抽出来是因为「以交换机为单位」的接线表没有固定的 sheet key（一台交换机一块），
+ * 但它与 LLD 固定表共用同一个写出函数。为它去放宽 LldTable.key 会把
+ * `tableRows: Record<LldDataSheetKey, number>` 的自检索引一起打散，得不偿失。
+ */
+export interface TableLike {
   name: string
   columns: readonly string[]
   rows: LldCell[][]
+}
+
+export interface LldTable extends TableLike {
+  key: LldDataSheetKey
 }
 
 export interface LldGap {
@@ -972,6 +982,145 @@ export function buildWiringTables(project: Project): LldTable[] {
 }
 
 /**
+ * 以交换机为主体的接线表列。本端（交换机名 / 角色 / 机柜 / U 位）在块标题里，
+ * 行里只留一条线要施工的那几列——每行重复同一个交换机名，和机柜列表里
+ * 每行重复同一个房间号是同一个毛病。
+ */
+export const SWITCH_CENTRIC_COLUMNS = [
+  '序号',
+  '本端端口',
+  '对端设备',
+  '对端角色',
+  '对端机柜',
+  '对端U位',
+  '对端端口',
+  '线缆类型',
+  '长度(m)',
+  '备注',
+  '标签本端',
+  '标签对端',
+] as const
+
+export interface SwitchWiringBlock extends TableLike {
+  switchId: string
+  switchRole: string
+  rack: string
+  u: number
+  /** 交换机之间的链路两端各列一次（各自的本端端口不同），块内行数合计会大于链路数 */
+  links: number
+}
+
+export interface SwitchWiringView {
+  blocks: SwitchWiringBlock[]
+  /** 有效链路总数（手工 + 上联归属派生） */
+  total: number
+  /** 端点设备不存在的链路：任何一块都不收，必须单独点名 */
+  dangling: number
+  /** 各块行数合计；交换机之间的链路两端各计一次，所以会大于 total */
+  lines: number
+  /** 两端都是交换机的链路条数（解释 lines 与 total 的差额，避免被当成重复统计） */
+  switchToSwitch: number
+  /** 项目里有、但一条线都没接的交换机：去掉服务器表后它们会整台从页面上消失 */
+  switchesWithoutLink: string[]
+}
+
+/**
+ * 一台交换机一块的接线表（页面、CSV/Markdown/Excel 导出共用）。
+ *
+ * 为什么不再单列「服务器接线表」：服务器在连线关系里永远是被动的对端，
+ * 它连哪台交换机、接在交换机哪个口，只有从交换机侧才能确定。单独抽一张服务器表，
+ * 同一根线会在两张表里各出现一次，改一处忘一处就变成两份互相矛盾的施工依据；
+ * 而按交换机分块之后，服务器并没有丢——它就是交换机块里的「对端设备」。
+ *
+ * 与 LLD 的关系：LLD 的「服务器接线表 / 交换机接线表」按甲方模板分两张、列名钉死不动；
+ * 这里换的是分组与筛选口径，行内取值（端口、介质、长度、标签）与 LLD 同源，
+ * 都取自 wiringEntries 与 resolveLinkCable，不重算一遍。
+ *
+ * 行序按「对端机柜 → 对端 U 位 → 对端设备 → 本端端口」：布线是按柜走的，
+ * 到柜前从下往上接，同一根交换机端口序列在柜前没有意义。
+ */
+export function buildSwitchWiring(project: Project): SwitchWiringView {
+  const idx = makeIndex(project, [])
+  const entries = wiringEntries(project, idx)
+  const total = effectiveLinks(project).length
+
+  interface Row {
+    rack: string
+    u: number
+    peer: string
+    port: string
+    cells: LldCell[]
+  }
+  const rowsById = new Map<string, Row[]>()
+  let switchToSwitch = 0
+
+  for (const e of entries) {
+    // 一条链路从两端各看一次：只有「本端是交换机」的那一侧进块，
+    // 交换机 ↔ 交换机因此会在两块里各出现一次，这是有意的（两端都要施工）
+    if (e.a.type === 'switch' && e.b.type === 'switch') switchToSwitch++
+    const sides: Array<[Device, Device, string, string]> = [
+      [e.a, e.b, e.lk.a.port, e.lk.b.port],
+      [e.b, e.a, e.lk.b.port, e.lk.a.port],
+    ]
+    for (const [self, peer, selfPort, peerPort] of sides) {
+      if (self.type !== 'switch') continue
+      const list = rowsById.get(self.id) ?? []
+      list.push({
+        rack: rackNameOf(idx, peer),
+        u: peer.u,
+        peer: peer.name,
+        port: selfPort,
+        cells: [
+          selfPort,
+          peer.name,
+          roleLabelOf(peer),
+          rackNameOf(idx, peer),
+          peer.u,
+          peerPort,
+          show(e.cable.cable?.name),
+          cableLengthCell(e),
+          cableNoteCell(e),
+          portLabel(idx, self, selfPort),
+          portLabel(idx, peer, peerPort),
+        ],
+      })
+      rowsById.set(self.id, list)
+    }
+  }
+
+  const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+  const byWalkOrder = (a: Row, b: Row) =>
+    cmp(a.rack, b.rack) || a.u - b.u || cmp(a.peer, b.peer) || cmp(a.port, b.port)
+
+  const switches = project.devices.filter((d) => d.type === 'switch')
+  const blocks: SwitchWiringBlock[] = []
+  const switchesWithoutLink: string[] = []
+  for (const sw of switches.sort((a, b) => a.name.localeCompare(b.name))) {
+    const rows = rowsById.get(sw.id)
+    if (!rows || rows.length === 0) {
+      switchesWithoutLink.push(sw.name)
+      continue
+    }
+    const sorted = [...rows].sort(byWalkOrder)
+    blocks.push({
+      name: sw.name,
+      switchId: sw.id,
+      switchRole: roleLabelOf(sw),
+      rack: rackNameOf(idx, sw),
+      u: sw.u,
+      links: sorted.length,
+      columns: SWITCH_CENTRIC_COLUMNS,
+      rows: sorted.map((r, i) => [i + 1, ...r.cells]),
+    })
+  }
+  // 块序也按机柜走：同一机柜的交换机连着看，翻页次数最少
+  blocks.sort((a, b) => cmp(a.rack, b.rack) || a.u - b.u || cmp(a.name, b.name))
+  const lines = blocks.reduce((n, b) => n + b.links, 0)
+
+  return { blocks, total, dangling: total - entries.length, lines, switchToSwitch, switchesWithoutLink }
+}
+
+/**
  * 辅材汇总表（按线缆类型 × 规格长度统计）。
  *
  * 单独导出而不是塞进 buildWiringTables：调用方算"接线表共几行"时不该把汇总行算进去，
@@ -1087,7 +1236,7 @@ export function assertLldConsistent(project: Project, m: LldManifest): void {
 const widthOf = (col: string): number => COL_WIDTH[col] ?? 16
 
 /** 把一张 LldTable 写成工作表（列宽、表头样式、缺值底色）。导出给连线表导出复用，见 links.ts */
-export function writeLldTable(wb: ExcelJS.Workbook, t: LldTable): void {
+export function writeLldTable(wb: ExcelJS.Workbook, t: TableLike): void {
   const ws = wb.addWorksheet(t.name)
   ws.columns = t.columns.map((c) => ({ header: c, width: widthOf(c) }))
   styleHeaderRow(ws)

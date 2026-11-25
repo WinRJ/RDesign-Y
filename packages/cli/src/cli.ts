@@ -308,8 +308,9 @@ async function main() {
       break
     }
     case 'links': {
-      // 默认 xlsx：服务器接线 / 交换机接线 / 辅材汇总三张工作表；--format csv|md 换成对应文本格式。
-      // 列一律取自 buildWiringTables 与 buildCableBom，与 Web 连线表、LLD 里的同名表逐字一致。
+      // 默认 xlsx：一台交换机一张工作表，末表为辅材汇总；--format csv|md 换成对应文本格式。
+      // 分块与列一律取自 buildSwitchWiring / buildCableBom，与 Web 连线表同一口径。
+      // LLD 才是按甲方模板分「服务器接线 / 交换机接线」两张表，两者口径不同是有意的。
       const fmt = opt('--format') ?? 'xlsx'
       if (fmt === 'xlsx') {
         const out = opt('-o') ?? `${safe(project.name)}-连线表.xlsx`

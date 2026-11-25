@@ -26,6 +26,29 @@
 - **速率决定线缆容量**（`speedOfPort`）：双工 LC 带不了 100G，10m 无源 DAC 超 7m，CAT6 在 10GBASE-T 只有 55m，进 warn；两端速率不一致定 warn（4×25G 拆分合法）。悬空链路不进表但**必须点名条数**。
 - 悬空链路/dangling 计数一律用 `effectiveLinks(project).length`，不是 `project.links.length`。
 
+## 页面/导出的接线表以交换机为主体（2026-11-26，动连线表前必读）
+
+- **页面与 CSV/Markdown/xlsx 一律走 `buildSwitchWiring(project)`**（`renderers/lld.ts` 唯一实现），一台交换机一块；
+  **不再出「服务器接线表」**：服务器进「对端设备」列。因为服务器在连线关系里永远是被动的对端，
+  它接哪台交换机、哪个口只有从交换机侧才确定；两处各写一次同一根线会变成两份互相矛盾的施工依据。
+- 块标题写交换机名 / 角色 / 机柜-U位 / 条数；行内 12 列（`SWITCH_CENTRIC_COLUMNS`），
+  本端（交换机名/机柜/U位）放标题，别每行重复。
+- 进块条件：**链路至少一端是交换机**，从两端各看一次、只让「本端是交换机」那侧进块。
+  交换机↔交换机两块各一行（本端端口不同，两端都要施工）；`switchToSwitch` 解释「行数 > 链路数」，
+  **辅材汇总仍按唯一链路计**，不按块内行数计。
+- 行序「对端机柜 → 对端U位 → 对端设备 → 本端端口」（布线按柜走），块序按机柜 → U 位 → 名，序号每块从 1 重编。
+- **三类缺口必须点名**：悬空链路（`dangling`）、没有任何链路的交换机（`switchesWithoutLink`，
+  按块分组后它整台不显示）、两端都不是交换机的链路（不在任何块里，辅材汇总仍算，空态提示）。
+- **LLD 侧不动**：`buildWiringTables` / `buildLldTables` 仍按甲方模板出「服务器接线表 / 交换机接线表」两张，
+  列名钉成快照。页面与 LLD 分组口径不同是有意的，行内取值同源（`wiringEntries` / `resolveLinkCable`）。
+- 导出细节：CSV **多一列「交换机」**（Excel 打开时注释行会丢，否则认不出归属）；
+  Markdown 每交换机一节；xlsx 一台交换机一张工作表，`sheetNameOf` 截断 31 字、过滤 `: \ / ? * [ ]`、
+  大小写不敏感去重；没有交换机时补一张空接线表，避免文件只剩辅材汇总看着像导出失败。
+- `writeLldTable` 收的是 `TableLike`（名字/列/行）而非 `LldTable`，因为分块表没有固定 sheet key；
+  别为它放宽 `LldTable.key`，否则 manifest 的 `Record<LldDataSheetKey, number>` 自检索引会散。
+- 测试：`switch-wiring.test.ts` 11 项。注意「标签本端」对应 LLD 服务器表的「标签-交换机侧」，
+  「标签对端」对应「标签-服务器侧」，方向相反，别比错列。
+
 ## 规划数据前置工具
 
 - **`rdesign scan` 只读、默认不阻断**：只报「有没有、在第几行」，不产副本、不改文件、不做替换；`--strict` 才 exit 1。

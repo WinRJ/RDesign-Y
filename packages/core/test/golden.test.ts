@@ -11,7 +11,7 @@ import { layoutTopology } from '../src/layout'
 import { renderTopologySvg } from '../src/renderers/topology'
 import { renderRackSvg, renderRackXlsx } from '../src/renderers/rack'
 import { renderLinksCsv, renderLinksMarkdown, renderLinksXlsx } from '../src/renderers/links'
-import { buildCableBom, buildWiringTables } from '../src/renderers/lld'
+import { SWITCH_CENTRIC_COLUMNS, buildCableBom, buildSwitchWiring, buildWiringTables } from '../src/renderers/lld'
 import { buildContext, getProfile, registeredVendors } from '../src/vendors'
 
 const sample = sampleProject()
@@ -179,37 +179,50 @@ test('上架图 SVG：机柜名、设备、U 位刻度齐全', () => {
   has(svg, 'U10')
 })
 
-test('连线表 CSV：带 BOM、两段表头逐字等于 LLD 列、条数不丢', () => {
+test('连线表 CSV：带 BOM、以交换机分块、行数与 core 分块结果一致', () => {
   const csv = renderLinksCsv(sample)
   assert.ok(csv.startsWith('\ufeff'), '缺少 UTF-8 BOM，Excel 会乱码')
   const lines = csv.slice(1).split('\r\n')
-  const [server, sw] = buildWiringTables(sample)
-  // 表头必须与 LLD 列逐字一致：甲方按列取数，差一个字就错位
-  assert.ok(lines.includes(server.columns.join(',')), '服务器接线表头与 LLD 列不一致')
-  assert.ok(lines.includes(sw.columns.join(',')), '交换机接线表头与 LLD 列不一致')
-  // 两段合计 == 非悬空链路数，一行都不许丢
-  assert.strictEqual(server.rows.length + sw.rows.length, sample.links.length)
+  const view = buildSwitchWiring(sample)
+  // 平铺文件里注释行会被 Excel 丢掉，所以 CSV 多一列「交换机」标明每行归属
+  assert.ok(lines.includes(['交换机', ...SWITCH_CENTRIC_COLUMNS].join(',')), 'CSV 表头与交换机接线列不一致')
+  for (const b of view.blocks) assert.ok(lines.includes(`# ${b.name}`) || lines.some((l) => l.startsWith(`# ${b.name} ·`)), `缺 ${b.name} 块`)
+  const dataLines = lines.filter((l) => l && !l.startsWith('#') && !l.startsWith('交换机,序号'))
+  // 数据行 = 各交换机块行数 + 辅材汇总表头一行 + 辅材数据行
+  const bom = buildCableBom(sample)
+  assert.strictEqual(dataLines.length, view.lines + 1 + bom.rows.length)
+  assert.strictEqual(lines.filter((l) => l.startsWith(`${view.blocks[0].name},`)).length, view.blocks[0].links)
   assert.ok(lines.some((l) => l.includes('核心-接入互联')), '链路说明没进表')
 })
 
-test('连线表 Markdown：两段表头与 LLD 一致，数据行合计等于链路数', () => {
+test('连线表 Markdown：以交换机分块，块内行数合计等于 core 的 lines', () => {
   const md = renderLinksMarkdown(sample)
-  has(md, `# ${sample.name} - 设备连线表`)
-  const [server, sw] = buildWiringTables(sample)
-  has(md, `## ${server.name}`)
-  has(md, `## ${sw.name}`)
-  has(md, `| ${server.columns.join(' | ')} |`)
-  has(md, `| ${sw.columns.join(' | ')} |`)
-  // 数据行首格是序号（数字），表头首格是「序号」二字。
-  // 辅材汇总也以序号开头，所以按「## 辅材汇总」切段分别数：
-  // 切段之前必须正好是链路条数，切段之后必须正好是汇总行数。
+  has(md, `# ${sample.name} - 交换机接线表`)
+  const view = buildSwitchWiring(sample)
+  for (const b of view.blocks) {
+    has(md, `## ${b.name} · ${b.switchRole} · ${b.rack}-${b.u}U · ${b.links} 条`)
+    has(md, `| ${b.columns.join(' | ')} |`)
+  }
+  // 数据行首格是序号（数字）；按「## 辅材汇总」切段，切段之前必须正好是块内行数合计
   const [wiringPart, bomPart = ''] = md.split(/^## 辅材汇总/m)
   const countRows = (t: string): number => t.split('\n').filter((l) => /^\| \d+ \|/.test(l)).length
-  assert.strictEqual(countRows(wiringPart), sample.links.length)
+  assert.strictEqual(countRows(wiringPart), view.lines)
   const bom = buildCableBom(sample)
   assert.strictEqual(countRows(bomPart), bom.rows.length)
   // 汇总里各规格数量之和 = 链路条数：少一根，现场就少一根线
   assert.strictEqual(bom.rows.reduce((n, r) => n + Number(r[3] ?? 0), 0), sample.links.length)
+})
+
+test('LLD 仍按甲方模板分两张接线表，只有页面与导出改成按交换机分块', () => {
+  const wiring = buildWiringTables(sample)
+  assert.deepStrictEqual(wiring.map((t) => t.key), ['serverWiring', 'switchWiring'])
+  const view = buildSwitchWiring(sample)
+  assert.ok(view.blocks.length > 0)
+  // 服务器没有丢：它是交换机块里的「对端设备」
+  const allPeers = view.blocks.flatMap((b) => b.rows.map((r) => String(r[2])))
+  for (const id of ['srv-01', 'srv-02', 'srv-03', 'srv-04']) {
+    assert.ok(allPeers.includes(id), `${id} 在交换机接线表里找不到`)
+  }
 })
 
 await testAsync('连线表 XLSX 与上架图 XLSX 是合法 zip 容器（非空）', async () => {
