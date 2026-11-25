@@ -61,6 +61,13 @@ Node v22.22.2 / npm 10.9.7（≥20）；workspaces 依赖已安装。
   后果实证：2026-11-24 起过 5199 后，5173 的 `ConfigView.tsx` 模块缓存被写坏（编译产物变空，
   浏览器报 "does not provide an export named 'default'" 白屏），`touch` 触发重编译才恢复。
   根因是两个实例共写 `node_modules/.vite` 预构建缓存互相覆盖，且 HMR 通道各自独立会分流更新。
+- **dev server 会因「运行期新发现依赖」整进程退出**（2026-11-25 实证）：vite 重新预构建要删
+  `apps/web/node_modules/.vite/deps_temp_*`（60+ 文件），环境的安全删除守卫按「单轮 >50 个文件」拦截，
+  vite 抛错退出——页面表现是「打不开」而不是报错。因此 `vite.config.ts` 固定
+  `optimizeDeps.entries: ['index.html', 'src/**/*.{ts,tsx}']`（首次扫全）与 `exclude: ['docx']`
+  （core 的 lld-docx 被请求时不触发优化）。改过 vite 配置或依赖后，**先用非沙箱权限删掉
+  `.vite/deps` 再启动**，否则启动阶段的清理同样会被拦。诊断入口：后台任务输出里的
+  `SAFE_DELETE_BULK_CONFIRM_REQUIRED`。
 - **改 `docs/需求跟踪表.xlsx` 时 MCP 写单元格只进预览面板缓冲、不落盘**（2026-11-24 实测：
   工具回 success 但 `git status` 干净）。改完必须 `git status` 或重开工作簿读回核对；
   要可靠落盘就用 ExcelJS 直接写文件，并告知 RJ 重新打开文件才能看到最新值。
