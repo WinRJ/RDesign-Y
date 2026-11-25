@@ -174,7 +174,11 @@ v1 网络域已完成（core 四渲染器 + Web 四视图 + CLI + 多项目 + �
 - `Project.networks`（`NetworkSegment`）是网段规划唯一数据源：plane / vlan / cidr / gateway / usage / terminatedBy。
   **`terminatedBy` 显式写设备名，不按角色猜**——VLAN 908 在两份真实规划里说法不一致，猜就会把网关配到错设备。
 - `Device` 补 `sn` / `hardware` / `bmc` / `ips`；`Rack` 补 `datacenter` / `room`。
-  **机房挂机柜不挂设备**：同机柜设备必然同房间，逐台填会漂移。`mgmtIp` 与 `ips.mgmt` 同时出现且不同 → error。
+  **机房是独立一层（2026-11-25）**：`Region → AZ → 机房 → 机柜 → 设备`。`Project.datacenters` 是目录，
+  机柜上存机房**名**（`Rack.datacenter`，引用键，同 AZ 内唯一）不存 id；分组 / 改名 / 删除只在
+  `core/src/site.ts`（`datacenterGroups` / `renameDatacenter` / `removeDatacenter`），Web 表单与上架图共用。
+  机柜卡里不许再出现「机房」输入框——逐柜填会把同一机房写成三种写法、改名漏改就多出一个机房。
+  房间号仍逐柜。`mgmtIp` 与 `ips.mgmt` 同时出现且不同 → error。
 - 平面枚举在 `plane.ts`，IPv4/CIDR 判定在 `ip.ts`（通用函数叫 `parseIpCidr`，避免与 switch/plan 的业务 `parseCidr` 撞名）。
   校验、LLD、交换机规划三处共用，**禁止再写第二套 `ipToInt`**。
 - `LLD_MODEL_GAPS` 现为空对象；`networks.test.ts` 断言示例项目 model 类缺口为 0，

@@ -9,6 +9,7 @@ import type { Project, Rack } from '@rdesign/core'
 import {
   TYPE_COLORS,
   DEVICE_TYPE_LABEL,
+  datacenterGroups,
   rackConflicts,
   renderRackXlsx,
   unplacedDevices,
@@ -41,6 +42,8 @@ function RackSvg({ project, rack, conflictIds }: { project: Project; rack: Rack;
         <div>
           <span className="font-mono text-sm font-semibold text-slate-900">{rack.name}</span>
           <span className="text-muted-foreground ml-2 font-mono text-xs">{rack.units}U</span>
+          {/* 机房名在上面的分组标题里，这里只补房间号——同一机房可以有多个房间 */}
+          {rack.room && <span className="text-muted-foreground ml-2 font-mono text-[11px]">{rack.room}</span>}
         </div>
         <Button
           variant="ghost"
@@ -174,11 +177,30 @@ export default function RackView({ project }: { project: Project }) {
       </div>
 
       {project.racks.length === 0 ? (
-        <p className="text-muted-foreground py-4 font-mono text-sm">尚未定义机柜，请在左侧「表单」中添加。</p>
+        <p className="text-muted-foreground py-4 font-mono text-sm">尚未定义机柜，请在左侧「表单」中先加机房、再往机房里加机柜。</p>
       ) : (
-        <div className="flex flex-wrap gap-4">
-          {project.racks.map((r) => (
-            <RackSvg key={r.id} project={project} rack={r} conflictIds={conflictIds} />
+        // 按「AZ → 机房 → 机柜」分组：一屏十几二十个机柜平铺时，看不出哪几柜属于同一个机房，
+        // 也就没法核「这个机房给了我几柜」。分组键来自 core 的 datacenterGroups（与表单同一套规则）。
+        <div className="space-y-5">
+          {datacenterGroups(project).map((g) => (
+            <section key={`${g.az}-${g.datacenter}`}>
+              <div className="border-border mb-2 flex items-baseline gap-2 border-b pb-1">
+                <span className="font-mono text-sm font-semibold text-slate-900">
+                  {g.datacenter || '未分配机房'}
+                </span>
+                <span className="text-muted-foreground font-mono text-[11px]">{g.azName}</span>
+                <span className="text-muted-foreground font-mono text-[11px]">{g.racks.length} 柜</span>
+              </div>
+              {g.racks.length === 0 ? (
+                <p className="text-muted-foreground font-mono text-[11px]">该机房还没有机柜</p>
+              ) : (
+                <div className="flex flex-wrap gap-4">
+                  {g.racks.map((r) => (
+                    <RackSvg key={r.id} project={project} rack={r} conflictIds={conflictIds} />
+                  ))}
+                </div>
+              )}
+            </section>
           ))}
         </div>
       )}

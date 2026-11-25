@@ -10,15 +10,20 @@
 // 大写主机名在 core 里是 error，早一步修正比事后找错省事。
 
 import { useEffect, useMemo, useState } from 'react'
-import type { AswKind, Device, Link, NetworkSegment, NetPlane, NetworkStructure, Project } from '@rdesign/core'
+import type { AswKind, Device, Link, NetworkSegment, NetPlane, NetworkStructure, Project, Rack } from '@rdesign/core'
 import {
   uid,
   ASW_KINDS,
   ASW_KIND_LABEL,
+  datacenterGroups,
+  datacentersOfAz,
   DEVICE_CATEGORIES,
+  ensureDatacenter,
   NET_PLANES,
   NET_PLANE_LABEL,
   NETWORK_STRUCTURES,
+  removeDatacenter,
+  renameDatacenter,
   STRUCTURE_LABEL,
   asHostnameInput,
   findRoleOption,
@@ -432,6 +437,33 @@ function defaultDeviceName(type: Device['type'], n: number): string {
   }
 }
 
+/**
+ * 机房名输入：草稿 + 失焦/回车提交。
+ *
+ * 为什么不能逐键写回：改名会批量改该机房下所有机柜的 `datacenter`，逐键提交等于
+ * 每敲一个字就把全部机柜改一次；中间态（只敲了半个名字）还会进数据、进导出。
+ * 失焦时读 `currentTarget.value` 而不是 state 草稿——同一帧内输入即失焦时闭包里还是旧值。
+ */
+function DatacenterNameField({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null)
+  return (
+    <Input
+      className={`${inputCls} flex-1`}
+      value={draft ?? value}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={(e) => {
+        const next = e.currentTarget.value.trim()
+        setDraft(null)
+        if (next && next !== value) onCommit(next)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur()
+      }}
+      placeholder="机房名（如 中卫 A 楼）"
+    />
+  )
+}
+
 function RackForm({ project, setProject }: Omit<Props, 'activeTab'>) {
   const patch = (fn: (p: Project) => Project) => setProject(fn(project))
   const [deviceCategory, setDeviceCategory] = useState<DeviceCategoryId>('switch')
@@ -554,85 +586,211 @@ function RackForm({ project, setProject }: Omit<Props, 'activeTab'>) {
     }))
   }
 
+  // ———— 机房 → 机柜 ————
+  // 层级定为 Region → AZ → 机房 → 机柜 → 设备。机房在目录里定义一次，机柜挂到组下；
+  // 不再让每个机柜各填一个机房名（同一机房会被写成三种写法，LLD 机房列就分不清几个机房）。
+  const groups = useMemo(() => datacenterGroups(project), [project])
+  const datacenterCount = useMemo(
+    () => project.azs.reduce((n, az) => n + datacentersOfAz(project, az.id).length, 0),
+    [project],
+  )
+  const firstAz = project.azs[0]?.id ?? ''
+
+  /** 新机柜名取第一个没被占用的 RNN：按数量 +1 在删过机柜后会撞名 */
+  const nextRackName = () => {
+    const used = new Set(project.racks.map((r) => r.name))
+    let n = project.racks.length + 1
+    while (used.has(`R${String(n).padStart(2, '0')}`)) n++
+    return `R${String(n).padStart(2, '0')}`
+  }
+
+  const addDatacenter = () => {
+    if (!firstAz) {
+      setNotice('先建 AZ：机房必须挂在某个 AZ 下')
+      return
+    }
+    const name = `机房-${datacenterCount + 1}`
+    setNotice(`已新增机房「${name}」：可改名，再点它下面的「+ 机柜」加机柜`)
+    patch((p) => ensureDatacenter(p, firstAz, name))
+  }
+
+  /** 新增机柜：落到指定机房（未分配机房组则不带机房名） */
+  const addRack = (az: string, datacenter?: string) => {
+    if (!az) {
+      setNotice('先建 AZ：机柜必须挂在某个 AZ 下')
+      return
+    }
+    setNotice('')
+    patch((p) => ({ ...p, racks: [...p.racks, { id: uid('rack'), name: nextRackName(), units: 42, az, datacenter }] }))
+  }
+
+  /** 删机房：只清机房名，机柜与设备都不动——删机柜会把柜里的设备台账一起带走 */
+  const deleteDatacenter = (az: string, name: string) => {
+    const { project: next, cleared } = removeDatacenter(project, az, name)
+    setProject(next)
+    setNotice(
+      cleared > 0
+        ? `机房「${name}」已删除：${cleared} 个机柜改为「未分配机房」，需重新指定（柜内设备未动）`
+        : `机房「${name}」已删除`,
+    )
+  }
+
+  /** 换 AZ：原机房不属于新 AZ 时一并清空并说明，不留「跨 AZ 的机房名」这种脏数据 */
+  const changeRackAz = (r: Rack, az: string) => {
+    const keep = Boolean(r.datacenter && datacentersOfAz(project, az).includes(r.datacenter))
+    patch((p) => ({
+      ...p,
+      racks: p.racks.map((x) => (x.id === r.id ? { ...x, az, datacenter: keep ? x.datacenter : undefined } : x)),
+    }))
+    if (r.datacenter && !keep) {
+      setNotice(`机柜 ${r.name} 已移到 ${az}：原机房「${r.datacenter}」不在该 AZ 下，已清空，需重新指定机房`)
+    } else {
+      setNotice('')
+    }
+  }
+
+  const assignDatacenter = (r: Rack, name: string) => {
+    setNotice('')
+    patch((p) => ensureDatacenter({ ...p, racks: p.racks.map((x) => (x.id === r.id ? { ...x, datacenter: name } : x)) }, r.az, name))
+  }
+
   return (
     <div>
       <Section
-        title={`机柜 ${project.racks.length}`}
+        title={`机房 ${datacenterCount} · 机柜 ${project.racks.length}`}
         onAdd={() => {
-          const id = `R${String(project.racks.length + 1).padStart(2, '0')}`
-          patch((p) => ({ ...p, racks: [...p.racks, { id: uid('rack'), name: id, units: 42, az: p.azs[0]?.id ?? '' }] }))
+          const g = groups[0]
+          addRack(g?.az ?? firstAz, g?.datacenter || undefined)
         }}
       >
-        {project.racks.map((r) => (
-          <div key={r.id} className="border-border space-y-1.5 rounded border p-2">
+        {/* 机房是独立一层：目录里定义一次，机柜挂到组下。
+            以前机房名逐个机柜手填——同一机房写成「A 楼」「A栋」「A楼机房」三种，
+            LLD 的机房列就分不清是几个机房；改名要挨个柜改，漏一个就多出一个机房。 */}
+        <div className="flex items-center justify-between">
+          <span className="text-muted-foreground font-mono text-[11px]">机房（改名同步该机房下所有机柜）</span>
+          <Button variant="ghost" size="sm" className="h-6 gap-1 px-2 text-xs" onClick={addDatacenter}>
+            <Plus className="h-3 w-3" /> 机房
+          </Button>
+        </div>
+
+        {groups.length === 0 && (
+          <p className="text-muted-foreground py-2 text-center font-mono text-[11px]">
+            还没有机房：先加机房，再往机房里加机柜
+          </p>
+        )}
+
+        {groups.map((g) => (
+          <div key={`${g.az}-${g.datacenter}`} className="border-border space-y-1.5 rounded border p-2">
             <div className="flex items-center gap-1.5">
-              <Input
-                className={`${inputCls} w-16`}
-                value={r.name}
-                onChange={(e) => patch((p) => ({ ...p, racks: p.racks.map((x) => (x.id === r.id ? { ...x, name: e.target.value } : x)) }))}
-                placeholder="机柜名"
-              />
-              <Select value={r.az} onValueChange={(v) => patch((p) => ({ ...p, racks: p.racks.map((x) => (x.id === r.id ? { ...x, az: v } : x)) }))}>
-                <SelectTrigger className={`${inputCls} w-20`}><SelectValue placeholder="AZ" /></SelectTrigger>
-                <SelectContent>
-                  {project.azs.map((az) => (
-                    <SelectItem key={az.id} value={az.id} className="font-mono text-xs">{az.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Input
-                className={`${inputCls} w-14`}
-                type="number"
-                value={r.units}
-                onChange={(e) => {
-                  const next = parseInt(e.target.value) || 42
-                  // 缩容到设备顶部以下 = 设备被挤出柜外，上架图会画到框外、校验报 error。
-                  // 与 U 位重叠同一类：先挡住，别等导出才发现
-                  const top = Math.max(0, ...project.devices.filter((d) => d.rack === r.id).map((d) => d.u + d.height - 1))
-                  if (next < top) {
-                    setNotice(`机柜 ${r.name} 的设备已占到 U${top}，不能缩到 ${next}U，未保存`)
-                    return
-                  }
-                  patch((p) => ({ ...p, racks: p.racks.map((x) => (x.id === r.id ? { ...x, units: next } : x)) }))
-                }}
-                placeholder="U 数"
-              />
-              <span className="text-muted-foreground font-mono text-[10px]">U</span>
-              <Button variant="ghost" size="sm" className="ml-auto h-6 w-6 p-0 text-slate-400 hover:text-red-600"
-                onClick={() => {
-                  // 设备的 rack 指向被删的 id 就会从所有机柜里消失（上架图按 id 取设备）。
-                  // 这里把设备改成「未分配」而不是保留死 id：上架图的「未分配」区会点名它们，
-                  // 用户看得见「我这两台服务器没柜子」，而不是以为数据丢了。
-                  const orphans = project.devices.filter((d) => d.rack === r.id)
-                  patch((p) => ({
-                    ...p,
-                    racks: p.racks.filter((x) => x.id !== r.id),
-                    devices: p.devices.map((d) => (d.rack === r.id ? { ...d, rack: '' } : d)),
-                  }))
-                  setNotice(
-                    orphans.length > 0
-                      ? `机柜 ${r.name} 已删除：${orphans.length} 台设备（${orphans.map((d) => d.name).join('、')}）改为未分配机柜，需重新选柜与 U 位`
-                      : '',
-                  )
-                }}>
-                <Trash2 className="h-3 w-3" />
+              {g.datacenter ? (
+                <DatacenterNameField
+                  value={g.datacenter}
+                  onCommit={(v) => {
+                    patch((p) => renameDatacenter(p, g.az, g.datacenter, v))
+                    setNotice(`机房「${g.datacenter}」改名为「${v}」，该机房下 ${g.racks.length} 个机柜已同步`)
+                  }}
+                />
+              ) : (
+                <span className="text-muted-foreground flex-1 font-mono text-[11px]">未分配机房（{g.azName}）</span>
+              )}
+              {g.datacenter && <span className="text-muted-foreground font-mono text-[10px]">{g.azName}</span>}
+              <span className="text-muted-foreground font-mono text-[10px]">{g.racks.length} 柜</span>
+              <Button variant="ghost" size="sm" className="h-6 gap-1 px-2 text-xs" onClick={() => addRack(g.az, g.datacenter || undefined)}>
+                <Plus className="h-3 w-3" /> 机柜
               </Button>
+              {g.datacenter && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 w-6 p-0 text-slate-400 hover:text-red-600"
+                  onClick={() => deleteDatacenter(g.az, g.datacenter)}
+                >
+                  <Trash2 className="h-3 w-3" />
+                </Button>
+              )}
             </div>
-            {/* 机房与房间挂机柜：同一机柜里的设备必然同房间，逐台填会漂移 */}
-            <div className="flex items-center gap-1.5">
-              <Input
-                className={`${inputCls} flex-1`}
-                value={r.datacenter ?? ''}
-                onChange={(e) => patch((p) => ({ ...p, racks: p.racks.map((x) => (x.id === r.id ? { ...x, datacenter: e.target.value || undefined } : x)) }))}
-                placeholder="机房（如 中卫 A 楼）"
-              />
-              <Input
-                className={`${inputCls} flex-1`}
-                value={r.room ?? ''}
-                onChange={(e) => patch((p) => ({ ...p, racks: p.racks.map((x) => (x.id === r.id ? { ...x, room: e.target.value || undefined } : x)) }))}
-                placeholder="房间号（如 A-201）"
-              />
-            </div>
+
+            {g.racks.length === 0 && (
+              <p className="text-muted-foreground font-mono text-[10px]">还没有机柜：点上面的「+ 机柜」添加</p>
+            )}
+
+            {g.racks.map((r) => (
+              <div key={r.id} className="border-border/70 ml-1 space-y-1.5 border-l-2 pl-2">
+                <div className="flex items-center gap-1.5">
+                  <Input
+                    className={`${inputCls} w-16`}
+                    value={r.name}
+                    onChange={(e) => patch((p) => ({ ...p, racks: p.racks.map((x) => (x.id === r.id ? { ...x, name: e.target.value } : x)) }))}
+                    placeholder="机柜名"
+                  />
+                  <Select value={r.az} onValueChange={(v) => changeRackAz(r, v)}>
+                    <SelectTrigger className={`${inputCls} w-20`}><SelectValue placeholder="AZ" /></SelectTrigger>
+                    <SelectContent>
+                      {project.azs.map((az) => (
+                        <SelectItem key={az.id} value={az.id} className="font-mono text-xs">{az.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    className={`${inputCls} w-14`}
+                    type="number"
+                    value={r.units}
+                    onChange={(e) => {
+                      const next = parseInt(e.target.value) || 42
+                      // 缩容到设备顶部以下 = 设备被挤出柜外，上架图会画到框外、校验报 error。
+                      // 与 U 位重叠同一类：先挡住，别等导出才发现
+                      const top = Math.max(0, ...project.devices.filter((d) => d.rack === r.id).map((d) => d.u + d.height - 1))
+                      if (next < top) {
+                        setNotice(`机柜 ${r.name} 的设备已占到 U${top}，不能缩到 ${next}U，未保存`)
+                        return
+                      }
+                      patch((p) => ({ ...p, racks: p.racks.map((x) => (x.id === r.id ? { ...x, units: next } : x)) }))
+                    }}
+                    placeholder="U 数"
+                  />
+                  <span className="text-muted-foreground font-mono text-[10px]">U</span>
+                  <Button variant="ghost" size="sm" className="ml-auto h-6 w-6 p-0 text-slate-400 hover:text-red-600"
+                    onClick={() => {
+                      // 设备的 rack 指向被删的 id 就会从所有机柜里消失（上架图按 id 取设备）。
+                      // 这里把设备改成「未分配」而不是保留死 id：上架图的「未分配」区会点名它们，
+                      // 用户看得见「我这两台服务器没柜子」，而不是以为数据丢了。
+                      const orphans = project.devices.filter((d) => d.rack === r.id)
+                      patch((p) => ({
+                        ...p,
+                        racks: p.racks.filter((x) => x.id !== r.id),
+                        devices: p.devices.map((d) => (d.rack === r.id ? { ...d, rack: '' } : d)),
+                      }))
+                      setNotice(
+                        orphans.length > 0
+                          ? `机柜 ${r.name} 已删除：${orphans.length} 台设备（${orphans.map((d) => d.name).join('、')}）改为未分配机柜，需重新选柜与 U 位`
+                          : '',
+                      )
+                    }}>
+                    <Trash2 className="h-3 w-3" />
+                  </Button>
+                </div>
+                {/* 房间号仍挂机柜：同一机房可以有多个房间，而 LLD 有「房间号」这一列。
+                    机房本身不在这里填——它在上面那一层，一处定义、全部机柜共用。 */}
+                <div className="flex items-center gap-1.5">
+                  {!g.datacenter && (
+                    <Select value={r.datacenter ?? ''} onValueChange={(v) => assignDatacenter(r, v)}>
+                      <SelectTrigger className={`${inputCls} w-32`}><SelectValue placeholder="指定机房" /></SelectTrigger>
+                      <SelectContent>
+                        {datacentersOfAz(project, r.az).map((n) => (
+                          <SelectItem key={n} value={n} className="font-mono text-xs">{n}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                  <Input
+                    className={`${inputCls} flex-1`}
+                    value={r.room ?? ''}
+                    onChange={(e) => patch((p) => ({ ...p, racks: p.racks.map((x) => (x.id === r.id ? { ...x, room: e.target.value || undefined } : x)) }))}
+                    placeholder="房间号（可选，进 LLD 房间号列）"
+                  />
+                </div>
+              </div>
+            ))}
           </div>
         ))}
       </Section>

@@ -63,9 +63,9 @@ function ProjectOverview({ project }: { project: Project }) {
         ))}
       </div>
       <p className="text-muted-foreground mt-6 max-w-lg font-mono text-xs leading-relaxed">
-        在右侧「表单」中录入项目名称与网段规划，或在「上架图」里补机柜（机房/房间）与设备台账
-        （SN、CPU/内存/磁盘、BMC、多平面地址）；「连线表」添加链路，即可在中间区域查看实时规划效果。
-        也可以切换到 YAML 直接编辑完整配置。
+        在右侧「表单」中录入项目名称与网段规划，或在「上架图」里按 Region → AZ → 机房 → 机柜
+        先定机房再往机房里加机柜，并补设备台账（SN、CPU/内存/磁盘、BMC、多平面地址）；
+        「连线表」添加链路，即可在中间区域查看实时规划效果。也可以切换到 YAML 直接编辑完整配置。
       </p>
     </div>
   )

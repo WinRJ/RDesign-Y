@@ -3,7 +3,7 @@
 // 导出分四组，改动时按组归位，别把新东西随手塞进 model：
 //  · 模型与规则：model（数据结构）、catalog（角色/厂商/型号目录）、hostname（主机名规则）、
 //    yaml（读写与校验）、layout（拓扑布局）、plane（网络平面枚举）、ip（IPv4/CIDR 判定）、
-//    cables（线缆目录：介质→可采购规格、规格长度取档）；
+//    cables（线缆目录：介质→可采购规格、规格长度取档）、site（机房层级：目录 / 分组 / 改名）；
 //  · 渲染器：topology / rack / links / lld —— 全部是纯函数，输入模型、输出字符串或字节；
 //  · 配置生成：vendors（链路级，仅华为）、switch（设备级默认标准配置，五厂商 + 各类工具）、
 //    capability（厂商能力分级）；
@@ -25,6 +25,7 @@ export * from './cables'
 export * from './ip'
 export * from './layout'
 export * from './rack-slot'
+export * from './site'
 export { renderTopologySvg, computeEdgeOffsets } from './renderers/topology'
 export { renderRackSvg, renderRackXlsx, fillRackSheet } from './renderers/rack'
 export { renderLinksCsv, renderLinksMarkdown, renderLinksXlsx } from './renderers/links'

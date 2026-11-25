@@ -89,8 +89,50 @@ export function validateProject(p: Project): ValidationIssue[] {
     if (!regionIds.has(az.region)) issues.push({ level: 'error', message: `AZ ${az.name || az.id} 引用了不存在的 Region ${az.region}` })
   }
 
+  // 机房目录（Region → AZ → 机房 → 机柜 → 设备）。名字是引用键：机柜上存名字，不是 id，
+  // 所以同一 AZ 内必须唯一，否则「改一个机房」会命中两个条目。
+  if (p.datacenters !== undefined && !Array.isArray(p.datacenters)) {
+    issues.push({ level: 'error', message: 'datacenters 必须是数组（机房目录，每条含 name / az）' })
+  }
+  const datacenters = Array.isArray(p.datacenters) ? p.datacenters : []
+  const dcSeen = new Set<string>()
+  for (const dc of datacenters) {
+    const name = (dc?.name ?? '').trim()
+    if (!name) {
+      issues.push({ level: 'error', message: `机房缺少 name：${JSON.stringify(dc).slice(0, 80)}` })
+      continue
+    }
+    if (!azIds.has(dc.az)) {
+      issues.push({ level: 'error', message: `机房 ${name} 引用了不存在的 AZ ${dc.az}` })
+    }
+    const key = `${dc.az}\u0000${name}`
+    if (dcSeen.has(key)) {
+      issues.push({ level: 'error', message: `机房 ${name} 在同一 AZ（${dc.az}）内重复登记` })
+    }
+    dcSeen.add(key)
+  }
+
   for (const r of p.racks) {
     if (!azIds.has(r.az)) issues.push({ level: 'error', message: `机柜 ${r.name} 引用了不存在的 AZ ${r.az}` })
+    const dcName = (r.datacenter ?? '').trim()
+    const catalog = datacenters.filter((d) => d.az === r.az).map((d) => (d.name ?? '').trim())
+    // 只在该 AZ 已有目录时核对：老项目只有机柜上的名字、没有目录，
+    // 无条件核对会满屏告警，而告警一多就没人看了
+    if (dcName && catalog.length > 0 && !catalog.includes(dcName)) {
+      issues.push({
+        level: 'warn',
+        message: `机柜 ${r.name} 的机房「${dcName}」不在该 AZ 的机房目录里（目录：${catalog.join(' / ')}）`,
+      })
+    }
+  }
+  // 未指定机房的机柜点一次名：逐柜报会刷屏，不报又会让 LLD 的机房列整列 <待补充> 没人发现
+  const racksWithoutDc = p.racks.filter((r) => !(r.datacenter ?? '').trim())
+  if (racksWithoutDc.length > 0) {
+    const names = racksWithoutDc.slice(0, 3).map((r) => r.name).join('、')
+    issues.push({
+      level: 'warn',
+      message: `${racksWithoutDc.length} 个机柜未指定机房（${names}${racksWithoutDc.length > 3 ? ' 等' : ''}）：LLD 的机房列会全是 <待补充>`,
+    })
   }
 
   // 网络结构直接决定 VLAN 集合，填错值必须拦；未填只提示——规划可能还没走到那一步，

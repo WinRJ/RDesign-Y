@@ -98,6 +98,21 @@ export interface AZ {
   region: string // 所属 Region id
 }
 
+/**
+ * 机房（数据中心楼/园区）。层级：Region → AZ → 机房 → 机柜 → 设备。
+ *
+ * 为什么要有这一层：机房以前只能逐柜手填一个字符串，于是同一个机房被写成
+ * 「A 楼」「A栋」「A楼机房」三种，LLD 的机房列就分不清是几个机房；空机房也不存在
+ * （没有机柜就没有机房），规划时没法「先定机房再补机柜」。
+ *
+ * `name` 是引用键（机柜上存的是名字，见 `Rack.datacenter`），同一 AZ 内唯一；
+ * 不同 AZ 允许同名（同一栋楼里划分多个 AZ 是常见的）。分组与改名逻辑在 `site.ts`。
+ */
+export interface Datacenter {
+  name: string
+  az: string // 所属 AZ id
+}
+
 export interface Rack {
   id: string
   name: string
@@ -159,6 +174,11 @@ export interface Project {
   name: string
   regions: Region[]
   azs: AZ[]
+  /**
+   * 机房目录（可缺省）。缺省时界面按机柜上已有的机房名分组，不会丢数据；
+   * 一旦目录存在，机柜上的机房名就必须是目录里的一个（校验给 warn）。
+   */
+  datacenters?: Datacenter[]
   racks: Rack[]
   devices: Device[]
   links: Link[]
