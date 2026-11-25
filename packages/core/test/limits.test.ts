@@ -152,6 +152,19 @@ test('网段 VLAN 4095 报「VLAN 越界」（回归）', () => {
   assert.ok(msgs(p).some((m) => m.includes('VLAN 越界')))
 })
 
+test('设备 vlans 含非法值（负数 / 越界）报 error，合法值放行', () => {
+  const mk = (vlans: number[]): Project => {
+    const p = proj([dev('sw', 'k1', 5)])
+    p.devices[0].type = 'switch'
+    p.devices[0].vlans = vlans
+    return p
+  }
+  assert.ok(msgs(mk([10, -1])).some((m) => m.includes('非法值 -1')), '负数须点名')
+  assert.ok(msgs(mk([4095])).some((m) => m.includes('非法值 4095')), '越界须点名')
+  // 合法值不产生 error（warn 如「机柜未指定机房」不算违规）
+  assert.ok(!msgs(mk([1, 4094])).some((m) => m.includes('非法值')), '1-4094 合法值不报错')
+})
+
 section('渲染兜底：脏数据不产生海量节点')
 
 test('SVG：units=999999 时行数与画布高度仍受 60U 约束，并写明越界', () => {

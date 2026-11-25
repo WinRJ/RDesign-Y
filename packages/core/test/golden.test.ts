@@ -275,6 +275,27 @@ test('华为配置：端口自然序（GE1/0/2 在 GE1/0/10 之前）', () => {
   assert.ok(i2 < i10, '端口未按自然序输出')
 })
 
+test('华为配置：设备与链路的非法 VLAN（负数 / 越界）不进 vlan batch 与 allow-pass', () => {
+  const p = mini({
+    devices: [
+      { id: 's1', name: 'SW1', type: 'switch', model: 'CE', rack: 'k1', u: 40, height: 1, vlans: [10, -1, 9999] },
+      { id: 'd1', name: 'd1', type: 'server', model: 'M', rack: 'k1', u: 10, height: 1 },
+    ],
+    links: [{ id: 'l1', a: { device: 's1', port: 'GE1/0/1' }, b: { device: 'd1', port: 'NIC1' }, media: 'DAC', vlan: -5 }],
+  })
+  const dev = p.devices[0]
+  const text = getProfile('huawei')!.generate(buildContext(p, dev))
+  // 合法 VLAN 10 进命令
+  has(text, 'vlan batch 10')
+  // 非法值（-1 / 9999 / -5）不得出现在任何 vlan 命令
+  lacks(text, 'vlan batch -1')
+  lacks(text, 'vlan batch 9999')
+  lacks(text, 'vlan batch -5')
+  lacks(text, 'allow-pass vlan -1')
+  lacks(text, 'allow-pass vlan 9999')
+  lacks(text, 'allow-pass vlan -5')
+})
+
 test('华为配置：缺 VLAN 标注的链路输出待补充而非编造', () => {
   const p = mini({
     devices: [

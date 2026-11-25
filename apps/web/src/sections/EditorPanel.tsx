@@ -132,7 +132,7 @@ const PLANE_ROLES = ['ASW', 'OSW', 'OASW']
  * 收起后只留标题条，分区之间可以互相「躲开」。添加资源时自动展开——
  * 折叠状态下点「添加」，新卡在折叠区里生成，等于让它凭空消失。
  */
-function Section({ title, onAdd, children }: { title: string; onAdd?: () => void; children: React.ReactNode }) {
+function Section({ title, onAdd, children, titleClassName }: { title: string; onAdd?: () => void; children: React.ReactNode; titleClassName?: string }) {
   const [open, setOpen] = useState(true)
   return (
     <section className="form-section">
@@ -146,7 +146,7 @@ function Section({ title, onAdd, children }: { title: string; onAdd?: () => void
             title={open ? '收起本区' : '展开本区'}
           >
             <span className="block h-3 w-[3px] shrink-0 rounded-sm bg-primary/50" aria-hidden />
-            <span className="font-mono text-[11px] font-semibold tracking-widest text-slate-500 uppercase group-hover:text-slate-700">
+            <span className={`font-mono font-semibold tracking-widest text-slate-500 uppercase group-hover:text-slate-700 ${titleClassName ?? 'text-[11px]'}`}>
               {title}
             </span>
             {open
@@ -1900,6 +1900,7 @@ function LinksForm({ project, setProject }: Omit<Props, 'activeTab'>) {
           <Section
             key={sw.id}
             title={sw.name}
+            titleClassName="text-sm"
             onAdd={() =>
               patch((p) => ({
                 ...p,

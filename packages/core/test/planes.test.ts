@@ -91,6 +91,25 @@ test('未给 allowVlans 时取本设备 VLAN 清单；pvid 原样保留', () => 
   assert.strictEqual(b.mlagId, 1)
 })
 
+test('设备 VLAN 清单与 allowVlans 里的非法值（负数 / 越界）被过滤', () => {
+  const p = planBundles(
+    baseIntent({
+      vlans: [
+        { id: 92, name: 'v92' },
+        { id: -1, name: 'bad' },
+        { id: 9999, name: 'bad' },
+      ],
+      ports: {
+        bundles: [
+          { trunkId: 1, mode: 'trunk', memberPorts: ['GE1/0/1'], allowVlans: [92, -5, 4095] },
+        ],
+      },
+    }),
+  )
+  // 设备清单里的 -1 / 9999 被过滤，仅 92 保留；显式 allowVlans 里的 -5 / 4095 也被过滤
+  assert.deepStrictEqual(p[0].allowVlans, [92])
+})
+
 test('前缀通配符换算（OSPF network 用）', () => {
   assert.strictEqual(prefixToWildcard(24), '0.0.0.255')
   assert.strictEqual(prefixToWildcard(31), '0.0.0.1')

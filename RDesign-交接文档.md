@@ -1364,6 +1364,7 @@ rdesign envcheck <采集.json> [--project 项目.yaml] [-o 报告.md]     # v2 �
 | 工作区（2026-11-26 接线表以交换机为主体） | **连线表页面与三种导出改为一台交换机一块**，删掉「服务器接线表」：服务器作为「对端设备」出现在交换机块里，防火墙、另一台交换机同样进块；新增 `core/src/renderers/lld.ts` 的 `buildSwitchWiring()`（唯一实现）与 `SWITCH_CENTRIC_COLUMNS` 12 列，块标题带交换机名 / 角色 / 机柜-U位 / 条数；行序按对端机柜 → U 位 → 设备 → 本端端口。Excel 一台交换机一张工作表（表名截断 31 字并去重）、CSV 多一列「交换机」、Markdown 每交换机一节；交换机之间的链路两端各列一次并写明条数，没接线的交换机与悬空链路都在页面点名。LLD 仍按甲方模板保留两张接线表、列名快照不动。新增 `switch-wiring.test.ts` 11 项，改 `golden.test.ts` 两条导出断言（§6.3、§6.3.2、§9.2、§12.19、§12.20） |
 | 工作区（2026-11-26 机柜 U 数封顶 60U） | 上架图逐 U 渲染，`Rack.units` 无上限时输一个大数会生成几十万个节点把页面卡死。新增 `core/src/limits.ts` 收口全部规划数值上限（`MAX_RACK_UNITS=60`、VLAN 1-4094、长度 10000m、批量 256）与 `isValidRackUnits / clampRackUnits / rackUnitsOf`；`validateProject` 报「总 U 数非法」与「超过物理上限」两类 error，表单 U 数改严格 1-60 整数并硬拒超范围输入；Web 上架图 / SVG / Excel / `placeDevice` / `resolveDrop` 统一按夹取后的有效 U 数画，越界设备点名「未绘制」且禁用 Excel 导出，卡头保留原始 U 数；链路长度 / VLAN / 批量数量录入侧同步硬约束，`switch/batch.ts` 的 256 改为引用同一常量；`layout.ts` 与上架图 Excel 的 `Math.max(...arr)` 改 `reduce` 防清单过大时栈溢出。新增 `limits.test.ts` 24 项（常量 / 夹取 / 校验 / 脏数据渲染兜底 / 同类防护回归），core 31 文件 525 条（§5.1、§6.2、§9.1、§12.21） |
 | 工作区（2026-11-26 连线表右侧表单按交换机分组） | 连线表页签的右侧编辑面板从「按链路平铺」改为「每台交换机一个一级菜单」：新增 `core/src/renderers/lld.ts` 的 `buildSwitchWiringRows(project, switchId)`，与 `buildSwitchWiring` 共用行序与方向判定，本端端口 / 对端设备 / 对端端口三列逐格同源；派生上联只读（带 `derived` 标记，入口指向设备卡「上联交换机」，避免改了被下次派生覆盖），手工链路行内可改本端端口 / 对端 / 介质 / 长度 / VLAN / 说明并删。RJ 2026-11-26 再定：不做「下拉选一台」的单选，**所有交换机都作为可折叠一级菜单列出**（菜单名即交换机名，角色/机柜/U位/条数放展开后首行 meta），每台各自可折叠、各自可添加，与中间表每台一节的展示完全对齐。选这条而不做「中间表行内编辑」：中间表是交付视图，要打印、要 `overflow-x-auto`、要对齐 LLD 列，把 input 塞进单元格会破坏列宽与排版。`switch-wiring.test.ts` +6 项（表单与表逐格同源、方向判定、两端各一次、派生标记、非交换机无行、悬空链路），core 31 文件 531 条（§6.3.2、§9.1、§9.2、§12.22） |
+| 工作区（2026-11-26 VLAN 限制 1-4094 与一级菜单字号） | ① **VLAN 一律 1-4094 且生成侧过滤**：`validateProject` 补对设备声明 `vlans` 的逐项校验（此前只校验链路与网段，设备 vlans 漏了——这是 RJ 实测「负数进配置」的缺口）；配置生成三层兜底：链路配置 `vendors/huawei.ts` 的 `vlanSet` 与 access VLAN、设备级默认配置 `switch/generators` 五家（huawei / h3c / maipu / ruijie / zte）的 vlan 列表、`switch/plan.ts` 的 `allowVlans` 与 `pvid`，全部 `isValidVlanId` 过滤，绝不出「vlan -1」；批量规划 `SwitchBatchPanel` 的 VLAN ID 输入框补范围校验（输 -1 拦下并说原因）。② **一级菜单字号**：连线表右侧交换机一级菜单标题从 11px 加大到 14px（`text-sm`），`Section` 加可选 `titleClassName`（缺省仍 11px，不影响其他分区）。`limits.test.ts` +1、`golden.test.ts` +1、`planes.test.ts` +1，core 31 文件 534 条（§6.2、§6.3.2、§12.23） |
 
 ---
 
@@ -1457,6 +1458,12 @@ rdesign envcheck <采集.json> [--project 项目.yaml] [-o 报告.md]     # v2 �
     没有做「中间表行内直接编辑」——那是交付视图，要打印、要 `overflow-x-auto` 横向滚动、要对齐 LLD 列，
     把输入框塞进单元格会破坏列宽与排版。代价是同一条线在中间表里要切到它所在的交换机块才看得到全貌，
     编辑侧也在对应交换机的一级菜单里（两处共用同一分组，逐块即可对齐）。
+23. **VLAN 一律 1-4094，生成侧也要过滤**（2026-11-26，§6.2 / §6.3.2）：`core/src/limits.ts` 的
+    `MIN_VLAN_ID / MAX_VLAN_ID` 是唯一上限。录入侧（链路 / 网段 / 批量规划 VLAN ID）超范围不写回，
+    `validateProject` 对链路、网段、**设备声明的 vlans** 报 error；配置生成（链路配置 `vendors/huawei.ts`、
+    设备级默认配置 `switch/generators/*.ts`、`switch/plan.ts` 的 allowVlans / pvid）对脏数据过滤非法值，
+    绝不出「vlan -1」这种非法命令。代价：脏数据里的非法 VLAN 会被静默过滤掉（不生成对应命令），
+    需要靠 `validateProject` 点名回去修，而不是让命令刷进设备报错。
 
 ---
 

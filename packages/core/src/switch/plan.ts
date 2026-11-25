@@ -13,6 +13,7 @@
 
 import { sameSubnet } from '../ip'
 import { describePanel, resolvePanel } from './panel'
+import { isValidVlanId } from '../limits'
 import type { BgpPeer, NetPlane, PortBundle, SwitchIntent } from './types'
 
 // 同网段判定上移到 core/src/ip.ts 与 LLD、YAML 校验共用。
@@ -34,9 +35,16 @@ export interface PlannedBundle {
 
 /** 聚合口归一：补 allowVlans 默认值与排序，其余原样保留 */
 export function planBundles(intent: SwitchIntent): PlannedBundle[] {
-  const deviceVlans = (intent.vlans ?? []).map((v) => v.id).sort((a, b) => a - b)
+  // 过滤非法 VLAN（负数 / 越界）：脏数据若绕过 intent 校验进到规划层，
+  // 这里不能把它写成「trunk permit vlan -1」——非法命令刷进设备直接报错。
+  const deviceVlans = (intent.vlans ?? [])
+    .map((v) => v.id)
+    .filter((v) => isValidVlanId(v))
+    .sort((a, b) => a - b)
   return (intent.ports?.bundles ?? []).map((b: PortBundle) => {
-    const allowVlans = (b.allowVlans?.length ? [...b.allowVlans] : deviceVlans).sort((x, y) => x - y)
+    const allowVlans = (b.allowVlans?.length ? [...b.allowVlans] : deviceVlans)
+      .filter((v) => isValidVlanId(v))
+      .sort((x, y) => x - y)
     return {
       trunkId: b.trunkId,
       description: b.description,
@@ -44,7 +52,8 @@ export function planBundles(intent: SwitchIntent): PlannedBundle[] {
       mlagId: b.mlagId,
       mode: b.mode ?? 'trunk',
       allowVlans,
-      pvid: b.pvid,
+      // pvid 非法时按「未给出」处理：不猜，也不输出「trunk pvid vlan -1」
+      pvid: b.pvid !== undefined && isValidVlanId(b.pvid) ? b.pvid : undefined,
     }
   })
 }

@@ -11,6 +11,9 @@ import {
   VENDOR_LABEL,
   MAX_BATCH_COUNT,
   isValidBatchCount,
+  MIN_VLAN_ID,
+  MAX_VLAN_ID,
+  isValidVlanId,
   type NetPlane,
   type NetworkStructure,
   type SwitchBatchPlan,
@@ -101,6 +104,22 @@ export default function SwitchBatchPanel({ projectName }: { projectName: string 
       })
       setSelected(0)
       return
+    }
+    // VLAN ID 输入框此前无范围校验：输 -1 会一路进「vlan -1」命令。这里先拦，
+    // 与 count 同模式——core 的 intent 校验也会拦，但页面先说清楚原因，别让用户对着
+    // 「VLAN 超出范围」猜是哪一格填错了。
+    for (const vlan of vlans) {
+      if (vlan.id.trim() === '') continue
+      const id = Number(vlan.id)
+      if (!isValidVlanId(id)) {
+        setResult({
+          intents: [],
+          configs: [],
+          issues: [{ level: 'error' as const, message: `VLAN ID「${vlan.id}」超出范围（须为 ${MIN_VLAN_ID}-${MAX_VLAN_ID} 的整数）` }],
+        })
+        setSelected(0)
+        return
+      }
     }
     const plan: SwitchBatchPlan = {
       structure,

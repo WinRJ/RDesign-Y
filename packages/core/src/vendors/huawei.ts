@@ -1,4 +1,5 @@
 import type { Device, Link, Project } from '../model'
+import { isValidVlanId } from '../limits'
 
 // 华为 VRP 配置生成
 // 推断规则（显式、简单、可预期；设计文档 §7.4）：
@@ -28,9 +29,13 @@ export function generateHuaweiConfig({ project, device, links, peerOf }: GenCont
   out.push(`sysname ${name}`)
   out.push(``)
 
-  // VLAN：设备声明 + 链路上出现的 VLAN 取并集
-  const vlanSet = new Set<number>(device.vlans ?? [])
-  for (const { link } of links) if (link.vlan) vlanSet.add(link.vlan)
+  // VLAN：设备声明 + 链路上出现的 VLAN 取并集。
+  // 过滤非法值（负数 / 越界）：脏数据（老 localStorage / 手写 YAML）若未被录入侧拦住，
+  // 这里仍不能把它写成「vlan batch -1」——非法命令刷进设备直接报错，
+  // 生成侧必须自带兜底，不能只依赖校验层。
+  const vlanSet = new Set<number>()
+  for (const v of device.vlans ?? []) if (isValidVlanId(v)) vlanSet.add(v)
+  for (const { link } of links) if (link.vlan !== undefined && isValidVlanId(link.vlan)) vlanSet.add(link.vlan)
   const vlans = [...vlanSet].sort((a, b) => a - b)
   if (vlans.length > 0) {
     out.push(`# ---- VLAN ----`)
@@ -71,8 +76,9 @@ export function generateHuaweiConfig({ project, device, links, peerOf }: GenCont
       else out.push(` # port trunk allow-pass vlan <待补充>`)
     } else {
       out.push(` port link-type access`)
-      const accessVlan = entries.find((e) => e.link.vlan)?.link.vlan
-      if (accessVlan) out.push(` port default vlan ${accessVlan}`)
+      // 非法 access VLAN（负数 / 越界）按未标注处理，不输出「port default vlan -1」
+      const accessVlan = entries.find((e) => isValidVlanId(e.link.vlan))?.link.vlan
+      if (accessVlan !== undefined) out.push(` port default vlan ${accessVlan}`)
       else out.push(` # port default vlan <待补充：链路未标注 VLAN>`)
     }
     out.push(` quit`)

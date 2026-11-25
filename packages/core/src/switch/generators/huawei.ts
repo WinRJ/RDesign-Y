@@ -18,6 +18,7 @@ import {
   supportsMlagRouteConvergence,
 } from '../presets'
 import { vlanScopeHint } from '../best-practice'
+import { isValidVlanId } from '../../limits'
 import { CfgWriter, SEP, noteReferenceVlans, orTodo, prefixToMask, writeFooter, writeHeader } from '../writer'
 import { composePlanes } from '../config-planes'
 import {
@@ -207,7 +208,9 @@ export function generateHuaweiDefaults(intent: SwitchIntent): string {
   })) {
     w.comment(line)
   }
-  const vlans = [...(intent.vlans ?? [])].sort((a, b) => a.id - b.id)
+  // 过滤非法 VLAN id：批量规划的 VLAN ID 输入框此前无范围校验，-1 / 9999 会一路进来，
+  // 生成「vlan -1」这种非法命令。intent 校验（intent-yaml.ts）会拦，这里是生成兜底。
+  const vlans = (intent.vlans ?? []).filter((v) => isValidVlanId(v.id)).sort((a, b) => a.id - b.id)
   if (vlans.length === 0) {
     if (defaultVlansFor(intent).length > 0) {
       w.comment(`VLAN 清单未提供：${TODO}`)

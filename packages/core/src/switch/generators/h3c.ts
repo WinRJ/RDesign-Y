@@ -10,6 +10,7 @@
 
 import { PRESET, defaultVlansFor, TODO, mlagEnabled, privilegeOfRole } from '../presets'
 import { vlanScopeHint } from '../best-practice'
+import { isValidVlanId } from '../../limits'
 import { CfgWriter, SEP, noteReferenceVlans, orTodo, prefixToMask, writeFooter, writeHeader } from '../writer'
 import { composePlanes } from '../config-planes'
 import { interfaceToward, panelBasis, planBgp, planBundles, planL3Links, planOspf, planUnusedPorts, prefixToWildcard } from '../plan'
@@ -165,7 +166,8 @@ export function generateH3cDefaults(intent: SwitchIntent): string {
   })) {
     w.comment(line)
   }
-  const vlans = [...(intent.vlans ?? [])].sort((a, b) => a.id - b.id)
+  // 过滤非法 VLAN id：批量规划的 VLAN ID 输入框会放过 -1 / 9999，这里生成兜底，不出「vlan -1」
+  const vlans = (intent.vlans ?? []).filter((v) => isValidVlanId(v.id)).sort((a, b) => a.id - b.id)
   if (vlans.length === 0) {
     if (defaultVlansFor(intent).length > 0) {
       w.comment(`VLAN 清单未提供：${TODO}`)

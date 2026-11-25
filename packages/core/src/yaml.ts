@@ -271,6 +271,18 @@ export function validateProject(p: Project): ValidationIssue[] {
       }
     }
 
+    // 设备声明的 VLAN 清单（交换机要创建的 VLAN）必须落在 1-4094：负数或越界值
+    // 会原样进配置生成的「vlan batch」与「trunk allow-pass」，出一行非法命令。
+    // 录入侧（表单/YAML 解析）已硬拒，这里是最后一道校验防线——
+    // 老 localStorage / 手写 YAML 的脏数据靠它拦。
+    if (d.vlans !== undefined) {
+      for (const v of d.vlans) {
+        if (!isValidVlanId(v)) {
+          issues.push({ level: 'error', message: `设备 ${d.name} 的 vlans 含非法值 ${String(v)}（须为 ${MIN_VLAN_ID}-${MAX_VLAN_ID} 的整数）` })
+        }
+      }
+    }
+
     // 管理 IP 有两个来源时，值不一致是错，不挑一个当真
     if (d.mgmtIp && d.ips?.mgmt && d.mgmtIp !== d.ips.mgmt) {
       issues.push({
