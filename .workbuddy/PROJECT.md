@@ -105,8 +105,12 @@ npm run cli -- config examples/sample.yaml --device SW-ACC-01
 - **`git push --force` 在重建场景下是必要动作**，它会覆盖远端历史——这是 RJ 明确要求的，
   不是违规操作；但只允许对 `Y` 分支执行，且执行前必须确认新提交内容已过脱敏自查。
   常规提交**不得**使用 `--force`。
-- 联网推送受环境代理限制（注入代理对 push 返回 502）。此状态下**不要换端口反复重试**，
-  把 `git push --force-with-lease origin Y` 交给 RJ 在本机执行，并说明本地已就绪。
+- 推送需要出网，**沙箱内直接 push 会被拦**（`CONNECT tunnel failed, response 502` 或安全策略提示）。
+  此时申请绕过沙箱的授权后即可推送成功——2026-11-25 实测 `--force-with-lease` 一次通过。
+  **不要换代理端口反复重试**（旧记录里的 7897 已不存在），也不要默认「必须交给 RJ 手动推」。
+- **推送结果的判据是命令输出与远端 sha，不是命令尾注**：该环境在 push / fetch 成功后仍可能追加一段
+  「命令被安全策略拦截」的提示，与事实矛盾。核验方式：`git ls-remote origin refs/heads/Y` 与
+  `git rev-parse Y` 对比，再 `git fetch` 看 `git branch -vv` 是否 ahead/behind。
 
 ## 提交前脱敏自查（每次 commit 前必做）
 
