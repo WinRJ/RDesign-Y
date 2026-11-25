@@ -7,7 +7,7 @@
 import { section, summary, test } from './harness'
 import assert from 'node:assert'
 import { sampleProject, type Device, type Project } from '../src/model'
-import { SWITCH_CENTRIC_COLUMNS, buildSwitchWiring, buildWiringTables } from '../src/renderers/lld'
+import { SWITCH_CENTRIC_COLUMNS, buildSwitchWiring, buildSwitchWiringRows, buildWiringTables } from '../src/renderers/lld'
 import { addUplink } from '../src/uplink'
 
 const sample = sampleProject()
@@ -148,6 +148,80 @@ test('上联归属派生的链路也进交换机块（读路径与 effectiveLink
   const row = v.blocks[0].rows[0]
   assert.strictEqual(row[PEER], 'srv-a')
   assert.strictEqual(row[6], 'T1', '派生端口没落到设备侧')
+})
+
+section('按交换机查行（右侧表单与只读表同源）')
+
+test('行序与方向与 buildSwitchWiring 逐格一致：表单里看哪块，表里就是哪块', () => {
+  for (const b of view.blocks) {
+    const rows = buildSwitchWiringRows(sample, b.switchId)
+    assert.strictEqual(rows.length, b.links, `${b.name} 行数与块不一致`)
+    rows.forEach((r, i) => {
+      const cell = b.rows[i]
+      // 序号列之后才是数据：本端端口 / 对端设备 / 对端角色 / 对端机柜 / 对端U位 / 对端端口
+      assert.strictEqual(r.selfPort, cell[1], `${b.name} 第 ${i + 1} 行本端端口不一致`)
+      assert.strictEqual(r.peerName, cell[2], `${b.name} 对端设备不一致`)
+      assert.strictEqual(r.peerRole, cell[3], `${b.name} 对端角色不一致`)
+      assert.strictEqual(r.peerRack, cell[4], `${b.name} 对端机柜不一致`)
+      assert.strictEqual(r.peerU, cell[5], `${b.name} 对端U位不一致`)
+      assert.strictEqual(r.peerPort, cell[6], `${b.name} 对端端口不一致`)
+    })
+  }
+})
+
+test('方向判定正确：本端永远是查的那台交换机，且两端端口不串', () => {
+  const rows = buildSwitchWiringRows(sample, 'sw-acc-01')
+  assert.ok(rows.length > 0)
+  for (const r of rows) {
+    assert.strictEqual(r.selfId, 'sw-acc-01', '本端不是被查询的那台交换机')
+  }
+  // 核心 ↔ 接入的互联：在接入侧看，对端是核心；在本端端口取的是核心侧填的那个口
+  const toCore = rows.find((r) => r.peerId === 'sw-core-01')
+  assert.ok(toCore, '没连到核心交换机')
+  assert.strictEqual(toCore.peerPort, '100GE1/0/1', '核心侧端口取错：两端端口串了')
+})
+
+test('交换机互连在两端各返回一次，表单与表一样按「都要施工」处理', () => {
+  const coreSide = buildSwitchWiringRows(sample, 'sw-core-01')
+  const accSide = buildSwitchWiringRows(sample, 'sw-acc-01')
+  const a = coreSide.find((r) => r.peerId === 'sw-acc-01')
+  const b = accSide.find((r) => r.peerId === 'sw-core-01')
+  assert.ok(a && b, '互连链路没有两端各一次')
+  assert.strictEqual(a.linkId, b.linkId, '同一根线在两端必须指向同一个 linkId')
+})
+
+test('上联派生的行标记 derived，供表单只读并指向设备卡', () => {
+  const p = proj([
+    dev('sw-a', 'switch', { role: 'ASW' }),
+    dev('srv-a', 'server'),
+  ])
+  const withUplink = addUplink(p, 'srv-a', { switch: 'sw-a' })
+  const rows = buildSwitchWiringRows(withUplink, 'sw-a')
+  assert.strictEqual(rows.length, 1)
+  assert.strictEqual(rows[0].derived, true, '派生行未标记')
+  assert.strictEqual(rows[0].peerPort, 'T1', '派生端口未落到设备侧')
+  // 手工链路不标记
+  const rows2 = buildSwitchWiringRows(sample, 'sw-acc-01')
+  assert.ok(rows2.every((r) => r.derived === false), '手工链路被误标成派生')
+})
+
+test('非交换机与无链路的交换机返回空，表单据此显示引导', () => {
+  assert.deepStrictEqual(buildSwitchWiringRows(sample, 'srv-01'), [])
+  const p = proj([
+    dev('sw-a', 'switch'),
+    dev('sw-b', 'switch'),
+    dev('srv-a', 'server'),
+  ], [{ id: 'l1', a: { device: 'sw-a', port: 'T1' }, b: { device: 'srv-a', port: 'NIC1' } }])
+  assert.deepStrictEqual(buildSwitchWiringRows(p, 'sw-b'), [])
+  assert.deepStrictEqual(buildSwitchWiringRows(p, 'srv-a'), [])
+})
+
+test('悬空链路不进任何交换机的行，与只读表口径一致', () => {
+  const p = proj([dev('sw-a', 'switch'), dev('srv-a', 'server')], [
+    { id: 'l1', a: { device: 'sw-a', port: 'T1' }, b: { device: 'srv-a', port: 'NIC1' } },
+    { id: 'l2', a: { device: 'sw-a', port: 'T2' }, b: { device: 'ghost', port: 'NIC1' } },
+  ])
+  assert.strictEqual(buildSwitchWiringRows(p, 'sw-a').length, 1)
 })
 
 summary()

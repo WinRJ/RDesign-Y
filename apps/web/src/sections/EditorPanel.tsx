@@ -21,7 +21,7 @@ import {
   NET_PLANES,
   NET_PLANE_LABEL,
   NETWORK_STRUCTURES,
-  effectiveLinks,
+  buildSwitchWiringRows,
   addUplink,
   updateUplink,
   removeUplink,
@@ -1837,134 +1837,238 @@ function DeviceCard({ device, project, onChange, onSlotChange, onRackChange, onD
 
 // ———————————————— 连线表 ————————————————
 
+/**
+ * 以交换机为主体的连线编辑（右侧表单，与连线表页签配套）。
+ *
+ * 为什么下拉切交换机而不是像 LinksForm 旧版那样平铺全部链路：连线表页签（右侧对应表单）以交换机
+ * 为单位分块展示之后，编辑侧仍按链路平铺，就会跟中间那张表对不上——同一根线在两处方向相反，
+ * 排查问题时「表里写 srv-01 / 表单里写 SW-ACC-01」这种错位极难发现。改成同一台交换机同一方向，
+ * 表里看哪块、表单里就编辑那块，行序也走布线序（对端机柜 → U 位 → 对端 → 本端端口），
+ * 与中间表一致。
+ *
+ * 派生链路（归属自动生成的上联）只读：它的端口由设备卡的「上联交换机」决定，
+ * 这里改了会被下次派生覆盖；改成设备卡是唯一入口，与「表单、YAML、导出、配置生成共用一条实现」对齐。
+ */
 function LinksForm({ project, setProject }: Omit<Props, 'activeTab'>) {
   const patch = (fn: (p: Project) => Project) => setProject(fn(project))
-  const updateLink = (id: string, kv: Partial<Link>) =>
-    patch((p) => ({ ...p, links: p.links.map((l) => (l.id === id ? { ...l, ...kv } : l)) }))
-  /**
-   * 逐条折叠（键是链路 id，缺省即展开）。三十条链路展开就是三屏，
-   * 而行内三行控件的顺序固定，收起后「A:口 ↔ B:口 + 介质」已经够核对连线。
-   */
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
-  // 派生链路数：手工列表只显示自己那部分，多出来的必须点名
-  const derived = effectiveLinks(project).filter((lk) => lk.id.startsWith('lk-up-')).length
+  const switches = useMemo(
+    () => project.devices.filter((d) => d.type === 'switch'),
+    [project.devices],
+  )
+  // 下拉选中态。切换项目 / 删掉当前交换机后 selected 可能落到已删除的 id，这里回退到第一台
+  const [selected, setSelected] = useState<string>('')
+  const curId = switches.some((s) => s.id === selected) ? selected : (switches[0]?.id ?? '')
+  const cur = switches.find((s) => s.id === curId)
+  const rows = useMemo(() => buildSwitchWiringRows(project, curId), [project, curId])
+
+  // 一条链路从交换机这一侧看是 a 还是 b，决定 patch 打在哪一端
+  const patchLink = (linkId: string, fn: (self: 'a' | 'b', lk: Link) => Partial<Link>) =>
+    patch((p) => ({
+      ...p,
+      links: p.links.map((l) => {
+        if (l.id !== linkId) return l
+        const self = l.a.device === curId ? 'a' : l.b.device === curId ? 'b' : null
+        if (!self) return l
+        return { ...l, ...fn(self, l) }
+      }),
+    }))
+  const setSelfPort = (linkId: string, port: string) =>
+    patchLink(linkId, (self) => ({ [self]: { port } }) as Partial<Link>)
+
+  // 「添加链路」默认把对端填成本项目第一台非交换机设备：交换机↔交换机是少数，服务器 / 存储 / 防火墙才是常态
+  const firstNonSwitch = project.devices.find((d) => d.type !== 'switch')
 
   return (
     <div>
+      <div className="mb-3 space-y-1">
+        <label className="text-muted-foreground font-mono text-[10px] uppercase tracking-widest">
+          交换机
+        </label>
+        {switches.length === 0 ? (
+          <p className="text-muted-foreground font-mono text-xs">本项目还没有交换机，先到设备页签添加。</p>
+        ) : (
+          <>
+            <Select value={curId} onValueChange={setSelected}>
+              <SelectTrigger className={`${inputCls} w-full font-mono text-xs`}>
+                <SelectValue placeholder="选择交换机" />
+              </SelectTrigger>
+              <SelectContent>
+                {switches.map((s) => (
+                  <SelectItem key={s.id} value={s.id} className="font-mono text-xs">
+                    {s.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {cur && (
+              <p className="text-muted-foreground font-mono text-[10px]">
+                {cur.role} · 机柜 {project.racks.find((r) => r.id === cur.rack)?.name ?? cur.rack ?? '未分配'} · U{cur.u ?? '—'} · 共 {rows.length} 条连线
+              </p>
+            )}
+          </>
+        )}
+      </div>
+
       <Section
-        title={`链路 ${project.links.length}`}
-        onAdd={() =>
-          patch((p) => ({
-            ...p,
-            links: [
-              ...p.links,
-              { id: uid('lk'), a: { device: p.devices[0]?.id ?? '', port: '' }, b: { device: p.devices[1]?.id ?? '', port: '' }, media: 'DAC' },
-            ],
-          }))
+        title={`连线 ${rows.length}`}
+        onAdd={
+          curId
+            ? () =>
+                patch((p) => ({
+                  ...p,
+                  links: [
+                    ...p.links,
+                    {
+                      id: uid('lk'),
+                      a: { device: curId, port: '' },
+                      b: { device: firstNonSwitch?.id ?? '', port: '' },
+                      media: 'DAC',
+                    },
+                  ],
+                }))
+            : undefined
         }
       >
-        {/* 上联归属派生出来的线不在这里编辑：它的端口与交换机由设备卡的「上联交换机」决定。
-            只在这里点名条数——不点的话，接线表比这个列表多几行，会被当成渲染漏数据 */}
-        {derived > 0 && (
-          <p className="text-muted-foreground font-mono text-[10px] leading-relaxed">
-            另有 {derived} 条链路由「设备属于哪台交换机」自动派生，不在下表编辑：设备卡 →「上联交换机」
+        {/* 派生链路的端口由设备卡「上联交换机」决定，这里只读、并指向那个入口。
+            不点名会被当成渲染漏数据；写「编辑入口见设备卡」避免在这里改了被下次派生覆盖 */}
+        {rows.length === 0 && curId ? (
+          <p className="text-muted-foreground font-mono text-xs leading-relaxed">
+            这台交换机暂无连线。点上方「+ 添加」建线，或在左侧设备卡设置「上联交换机」自动派生上联。
           </p>
+        ) : (
+          rows.map((row) => {
+            const isDerived = row.derived
+            const nameOf = (id: string) => project.devices.find((d) => d.id === id)?.name ?? '未选设备'
+            return (
+              <div key={row.linkId} className="form-card form-card--link space-y-1.5 p-2">
+                {/* 卡头：本端端口 + 对端设备 + 对端端口。与连线表「本端端口 / 对端设备 / 对端端口」三列同源 */}
+                <div className="flex items-center gap-1">
+                  <span className="text-muted-foreground shrink-0 font-mono text-[10px]">本端</span>
+                  <Input
+                    className={`${inputCls} w-20 shrink-0`}
+                    value={row.selfPort}
+                    placeholder="端口"
+                    title="本端端口（交换机侧）：照面板填，接线表「本端端口」与此同步"
+                    disabled={isDerived}
+                    onChange={(e) => setSelfPort(row.linkId, e.target.value)}
+                  />
+                  <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
+                  <Select
+                    value={row.peerId}
+                    disabled={isDerived}
+                    onValueChange={(v) =>
+                      patchLink(row.linkId, (self) => ({
+                        [self === 'a' ? 'b' : 'a']: { device: v, port: '' },
+                      }) as Partial<Link>)
+                    }
+                  >
+                    <SelectTrigger className={`${inputCls} min-w-0 flex-1 font-mono text-xs`}>
+                      <SelectValue placeholder="对端设备" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {project.devices.map((d) => (
+                        <SelectItem key={d.id} value={d.id} className="font-mono text-xs">
+                          {d.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    className={`${inputCls} w-20 shrink-0`}
+                    value={row.peerPort}
+                    placeholder="对端口"
+                    title="对端端口（设备侧）：照对端面板填"
+                    disabled={isDerived}
+                    onChange={(e) =>
+                      patchLink(row.linkId, (self) => ({
+                        [self === 'a' ? 'b' : 'a']: { port: e.target.value },
+                      }) as Partial<Link>)
+                    }
+                  />
+                  {!isDerived && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 w-6 shrink-0 p-0 text-slate-400 hover:text-red-600"
+                      onClick={() =>
+                        patch((p) => ({ ...p, links: p.links.filter((x) => x.id !== row.linkId) }))
+                      }
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </Button>
+                  )}
+                </div>
+                {/* 第二行：介质 / 长度 / VLAN / 说明。派生链路只读——这些字段派生时不带，改了会被覆盖 */}
+                {isDerived ? (
+                  <p className="text-muted-foreground font-mono text-[10px] leading-relaxed">
+                    <span className="text-amber-600">归属派生</span> · 对端 {nameOf(row.peerId)}（{row.peerRole}）
+                    {row.desc ? ` · ${row.desc}` : ''} · 端口与介质在左侧设备卡「上联交换机」里维护
+                  </p>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <Input
+                      className={`${inputCls} w-24 shrink-0`}
+                      value={row.media}
+                      placeholder="介质"
+                      list={`media-${row.linkId}`}
+                      title="介质（MPO-OM3 / MMF-OM3 / SMF-OS2 / CAT6 / CAT5E / DAC / AOC）决定接线表的线缆类型"
+                      onChange={(e) => patchLink(row.linkId, () => ({ media: e.target.value }))}
+                    />
+                    <datalist id={`media-${row.linkId}`}>
+                      {MEDIA_HINTS.map((m) => (
+                        <option key={m} value={m} />
+                      ))}
+                    </datalist>
+                    <Input
+                      className={`${inputCls} w-20 shrink-0`}
+                      type="number"
+                      step="0.5"
+                      min="0.5"
+                      max={MAX_CABLE_LENGTH_M}
+                      value={row.lengthM ?? ''}
+                      placeholder="长度"
+                      title={`线缆长度（米）：领料与验收用，只填现场实测值；留空则接线表写 <待补充>；上限 ${MAX_CABLE_LENGTH_M} 米`}
+                      onChange={(e) => {
+                        const raw = e.target.value
+                        if (raw.trim() === '') {
+                          patchLink(row.linkId, () => ({ lengthM: undefined }))
+                          return
+                        }
+                        const n = Number(raw)
+                        if (isValidCableLength(n)) patchLink(row.linkId, () => ({ lengthM: n }))
+                      }}
+                    />
+                    <Input
+                      className={`${inputCls} w-16 shrink-0`}
+                      type="number"
+                      min={MIN_VLAN_ID}
+                      max={MAX_VLAN_ID}
+                      step={1}
+                      value={row.vlan ?? ''}
+                      placeholder="VLAN"
+                      title={`access VLAN（${MIN_VLAN_ID}-${MAX_VLAN_ID}）：决定该端口 pvid 并参与交换机 VLAN 集合推导；交付接线表不列 VLAN`}
+                      onChange={(e) => {
+                        const raw = e.target.value
+                        if (raw.trim() === '') {
+                          patchLink(row.linkId, () => ({ vlan: undefined }))
+                          return
+                        }
+                        const n = Number(raw)
+                        if (isValidVlanId(n)) patchLink(row.linkId, () => ({ vlan: n }))
+                      }}
+                    />
+                    <Input
+                      className={`${inputCls} min-w-0 flex-1`}
+                      value={row.desc}
+                      placeholder="说明"
+                      onChange={(e) => patchLink(row.linkId, () => ({ desc: e.target.value || undefined }))}
+                    />
+                  </div>
+                )}
+              </div>
+            )
+          })
         )}
-        {project.links.map((lk) => {
-          const open = !collapsed[lk.id]
-          const nameOf = (id: string) => project.devices.find((d) => d.id === id)?.name ?? '未选设备'
-          return (
-          <div key={lk.id} className={`form-card form-card--link p-2 ${open ? 'space-y-1.5' : ''}`}>
-            {/* 卡头：折叠 + 「A:口 ↔ B:口」+ 介质 + 删除。收起后仍能核对连线关系 */}
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setCollapsed((c) => ({ ...c, [lk.id]: open }))}
-                aria-expanded={open}
-                aria-label={open ? '收起链路' : '展开链路'}
-                className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-              >
-                {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-              </button>
-              <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-slate-800">
-                {nameOf(lk.a.device)}:{lk.a.port || '—'} ↔ {nameOf(lk.b.device)}:{lk.b.port || '—'}
-              </span>
-              <span className="text-muted-foreground shrink-0 font-mono text-[10px]">{lk.media}</span>
-              <Button variant="ghost" size="sm" className="h-6 w-6 shrink-0 p-0 text-slate-400 hover:text-red-600"
-                onClick={() => patch((p) => ({ ...p, links: p.links.filter((x) => x.id !== lk.id) }))}>
-                <Trash2 className="h-3 w-3" />
-              </Button>
-            </div>
-            {open && (
-              <>
-            <div className="flex items-center gap-1.5">
-              <Select value={lk.a.device} onValueChange={(v) => updateLink(lk.id, { a: { ...lk.a, device: v } })}>
-                <SelectTrigger className={`${inputCls} flex-1`}><SelectValue placeholder="本端设备" /></SelectTrigger>
-                <SelectContent>
-                  {project.devices.map((d) => (
-                    <SelectItem key={d.id} value={d.id} className="font-mono text-xs">{d.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Input className={`${inputCls} w-24`} value={lk.a.port} placeholder="端口"
-                onChange={(e) => updateLink(lk.id, { a: { ...lk.a, port: e.target.value } })} />
-            </div>
-            <div className="flex items-center gap-1.5">
-              <Select value={lk.b.device} onValueChange={(v) => updateLink(lk.id, { b: { ...lk.b, device: v } })}>
-                <SelectTrigger className={`${inputCls} flex-1`}><SelectValue placeholder="对端设备" /></SelectTrigger>
-                <SelectContent>
-                  {project.devices.map((d) => (
-                    <SelectItem key={d.id} value={d.id} className="font-mono text-xs">{d.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Input className={`${inputCls} w-24`} value={lk.b.port} placeholder="端口"
-                onChange={(e) => updateLink(lk.id, { b: { ...lk.b, port: e.target.value } })} />
-            </div>
-            <div className="flex items-center gap-1.5">
-              {/* 介质决定接线表的「线缆类型」，进而决定辅材统计按哪种线算钱。
-                  候选值取自 core 的线缆目录：目录里没有的写法（CAT6A、超六类）不提示，
-                  填了会在校验里报「不在线缆目录内」 */}
-              <Input className={`${inputCls} w-24 shrink-0`} value={lk.media} placeholder="介质"
-                list={`media-${lk.id}`}
-                title="介质（MPO-OM3 / MMF-OM3 / SMF-OS2 / CAT6 / CAT5E / DAC / AOC）决定接线表的线缆类型"
-                onChange={(e) => updateLink(lk.id, { media: e.target.value })} />
-              <datalist id={`media-${lk.id}`}>
-                {MEDIA_HINTS.map((m) => <option key={m} value={m} />)}
-              </datalist>
-              {/* 长度只录现场实测值：U 位算出来的是直线距离，绕桥架常差一倍，
-                  按位置估一个数会让施工按错的长度备线 */}
-              <Input className={`${inputCls} w-20 shrink-0`} type="number" step="0.5" min="0.5" max={MAX_CABLE_LENGTH_M}
-                value={lk.lengthM ?? ''} placeholder="长度"
-                title={`线缆长度（米）：领料与验收用，只填现场实测值；留空则接线表写 <待补充>；上限 ${MAX_CABLE_LENGTH_M} 米`}
-                onChange={(e) => {
-                  const raw = e.target.value
-                  if (raw.trim() === '') { updateLink(lk.id, { lengthM: undefined }); return }
-                  const n = Number(raw)
-                  // 与校验同源：超上限或负数不写回（输入框回弹），否则备料预算会翻千倍
-                  if (isValidCableLength(n)) updateLink(lk.id, { lengthM: n })
-                }} />
-              {/* VLAN 不进交付接线表（一条 bond 承载多个 VLAN，单值写不下），
-                  但它是配置生成的输入：端口 pvid 与交换机 VLAN 集合都从这里来 */}
-              <Input className={`${inputCls} w-16`} type="number" min={MIN_VLAN_ID} max={MAX_VLAN_ID} step={1}
-                value={lk.vlan ?? ''} placeholder="VLAN"
-                title={`access VLAN（${MIN_VLAN_ID}-${MAX_VLAN_ID}）：决定该端口 pvid 并参与交换机 VLAN 集合推导；交付接线表不列 VLAN`}
-                onChange={(e) => {
-                  const raw = e.target.value
-                  if (raw.trim() === '') { updateLink(lk.id, { vlan: undefined }); return }
-                  const n = Number(raw)
-                  // 链路级 access VLAN 此前只在 core 校验里补了范围，录入侧也要挡：
-                  // 一个 99999 会静默写进 pvid 命令，生成配置时才发现
-                  if (isValidVlanId(n)) updateLink(lk.id, { vlan: n })
-                }} />
-              <Input className={`${inputCls} flex-1`} value={lk.desc ?? ''} placeholder="链路说明"
-                onChange={(e) => updateLink(lk.id, { desc: e.target.value || undefined })} />
-            </div>
-              </>
-            )}
-          </div>
-          )
-        })}
       </Section>
     </div>
   )

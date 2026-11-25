@@ -25,7 +25,7 @@ import type { NetPlane, SwitchIntent } from '../switch/types'
 import { fillRackSheet } from './rack'
 import { solidFill, styleHeaderRow, writeSectionRow } from './xlsx-style'
 import { roomOf } from '../site'
-import { effectiveLinks } from '../uplink'
+import { effectiveLinks, UPLINK_LINK_PREFIX } from '../uplink'
 
 // ———————————————— 表名与列定义 ————————————————
 
@@ -1010,6 +1010,35 @@ export interface SwitchWiringBlock extends TableLike {
   links: number
 }
 
+/**
+ * 某台交换机的一块可编辑行的结构化数据。
+ *
+ * 与 SwitchWiringBlock（只读展示单元格）不同，这一份保留「链路 id + 本端/对端 + 是否归属派生」
+ * 的语义信息，供右侧表单按交换机下拉切换后逐条编辑；中间只读接线表与三种导出仍用
+ * SwitchWiringBlock。两条路径共用 buildSwitchWiringRows 的行序与方向，避免同一根线
+ * 在表单里方向反了、在表里方向正的错位。
+ */
+export interface SwitchWiringRow {
+  linkId: string
+  /** 本端端口（交换机侧），对应接线表「本端端口」列 */
+  selfPort: string
+  /** 本端设备 id（永远是这台交换机） */
+  selfId: string
+  peerId: string
+  peerName: string
+  peerRole: string
+  peerRack: string
+  peerU: number
+  /** 对端端口（设备侧），对应接线表「对端端口」列 */
+  peerPort: string
+  media: string
+  lengthM: number | undefined
+  vlan: number | undefined
+  desc: string
+  /** true = 上联归属派生的链路（端口与对端由设备卡决定，只读） */
+  derived: boolean
+}
+
 export interface SwitchWiringView {
   blocks: SwitchWiringBlock[]
   /** 有效链路总数（手工 + 上联归属派生） */
@@ -1022,6 +1051,63 @@ export interface SwitchWiringView {
   switchToSwitch: number
   /** 项目里有、但一条线都没接的交换机：去掉服务器表后它们会整台从页面上消失 */
   switchesWithoutLink: string[]
+}
+
+/**
+ * 抽出行序与方向判定，供 buildSwitchWiring（只读单元格）与 buildSwitchWiringRows（可编辑行）共用。
+ *
+ * 返回「某台交换机的一块行」。每行带 linkId 与语义字段，右侧表单按它定位并写回
+ * project.links；派生的行（linkId 以 lk-up- 开头）没有对应手工链路，标记 derived，
+ * 由设备卡「上联交换机」决定，不在此处编辑。
+ */
+export function buildSwitchWiringRows(project: Project, switchId: string): SwitchWiringRow[] {
+  const idx = makeIndex(project, [])
+  const self = idx.byId.get(switchId)
+  if (!self || self.type !== 'switch') return []
+
+  interface Row {
+    rack: string
+    u: number
+    peer: string
+    port: string
+    row: SwitchWiringRow
+  }
+  const rows: Row[] = []
+  for (const e of wiringEntries(project, idx)) {
+    const sides: Array<[Device, Device, string, string]> = [
+      [e.a, e.b, e.lk.a.port, e.lk.b.port],
+      [e.b, e.a, e.lk.b.port, e.lk.a.port],
+    ]
+    for (const [selfDev, peer, selfPort, peerPort] of sides) {
+      if (selfDev.id !== switchId) continue
+      rows.push({
+        rack: rackNameOf(idx, peer),
+        u: peer.u,
+        peer: peer.name,
+        port: selfPort,
+        row: {
+          linkId: e.lk.id,
+          selfPort: selfPort,
+          selfId: selfDev.id,
+          peerId: peer.id,
+          peerName: peer.name,
+          peerRole: roleLabelOf(peer),
+          peerRack: rackNameOf(idx, peer),
+          peerU: peer.u,
+          peerPort: peerPort,
+          media: e.lk.media,
+          lengthM: e.lk.lengthM,
+          vlan: e.lk.vlan,
+          desc: e.lk.desc ?? '',
+          derived: e.lk.id.startsWith(UPLINK_LINK_PREFIX),
+        },
+      })
+    }
+  }
+  const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+  return rows
+    .sort((a, b) => cmp(a.rack, b.rack) || a.u - b.u || cmp(a.peer, b.peer) || cmp(a.port, b.port))
+    .map((r) => r.row)
 }
 
 /**
