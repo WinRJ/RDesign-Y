@@ -1503,6 +1503,11 @@ rdesign envcheck <采集.json> [--project 项目.yaml] [-o 报告.md]     # v2 �
 - [ ] Docker Compose 双架构部署
 - [x] 项目删除入口（左侧项目行右端的删除图标 + 二次确认；报清设备/链路/机柜/网段条数）
 - [x] 连线时直接编辑端口（画布点中链路 → 浮层改两端端口，候选 = 型号面板）
+- [ ] 设备内部编号边界限制（REQ-096，未开始）：`trunkId` / `mlagId` / `domainId` / `nodeId` /
+      `systemNumber` / `systemPriority` / `peerLinkTrunkId` / `bundleTrunkId` / `bundleMlagId` / `bgp.as` /
+      `ssh.vtyRange` 等目前在 `limits.ts` 无范围常量、三层都缺。只产出非法命令、不会拖死页面（不像 U 数 / VLAN
+      逐格渲染），优先级低于 REQ-094 / REQ-095 已修字段，按需补三层防线（思路同一：为每个编号定物理范围常量并从
+      `limits.ts` 取）。
 
 ### v2 环境配置检查域
 
