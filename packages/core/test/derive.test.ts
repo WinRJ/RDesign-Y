@@ -3,6 +3,12 @@
 // 成对只认名字里的组.序号、VLAN 集合按四元组。
 
 import assert from 'node:assert'
+import {
+  MLAG_NODE_ID,
+  MLAG_PRIORITY_BY_ENTRY,
+  MLAG_SYSTEM_NUMBER,
+  PRESET,
+} from '../src/switch'
 import { deriveIntents } from '../src/switch/derive'
 import { intentToYaml } from '../src/switch/intent-yaml'
 import { parseSwitchIntent } from '../src/switch/intent-yaml'
@@ -238,9 +244,13 @@ test('配对的 domainId 按组递增，两台一致', () => {
   const asw1 = r.intents.find((i) => i.hostname === 'dc-ASW-1.1')!
   const asw2 = r.intents.find((i) => i.hostname === 'dc-ASW-1.2')!
   assert.strictEqual(asw1.mlag?.domainId, asw2.mlag?.domainId)
-  assert.strictEqual(asw1.mlag?.peerLinkTrunkId, 100)
-  assert.strictEqual(asw1.mlag?.systemNumber, 1)
-  assert.strictEqual(asw2.mlag?.systemNumber, 2)
+  assert.strictEqual(asw1.mlag?.peerLinkTrunkId, PRESET.peerLinkTrunkId)
+  assert.strictEqual(asw1.mlag?.systemNumber, MLAG_SYSTEM_NUMBER.primary)
+  assert.strictEqual(asw2.mlag?.systemNumber, MLAG_SYSTEM_NUMBER.secondary)
+  assert.strictEqual(asw1.mlag?.nodeId, MLAG_NODE_ID.primary)
+  assert.strictEqual(asw2.mlag?.nodeId, MLAG_NODE_ID.secondary)
+  assert.strictEqual(asw1.mlag?.priority, MLAG_PRIORITY_BY_ENTRY.derive.primary)
+  assert.strictEqual(asw2.mlag?.priority, MLAG_PRIORITY_BY_ENTRY.derive.secondary)
   assert.notStrictEqual(asw1.mlag?.priority, asw2.mlag?.priority, '优先级必须错开，否则选举打平')
 })
 

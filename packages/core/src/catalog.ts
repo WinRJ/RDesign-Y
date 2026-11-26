@@ -340,9 +340,11 @@ export const DEVICE_CATEGORIES: DeviceCategoryOption[] = [
         vendor: '奇安信',
         vendorId: 'qianxin',
         models: [
-          { model: 'NSG4300-FT10', height: 1 },
-          { model: 'NSG6300-HG20', height: 1 },
-          { model: 'NSG6300-HG25', height: 1 },
+          // 公开规格修订：NSG4300-FT10 为标准 2U 机箱，NSG6300-HG20 产品白皮书明确 2U/89mm；
+          // 早前按 LLD 抄录的 1U 与厂商规格不符，已改正。仅影响选型预填，不改已有项目里的显式高度。
+          { model: 'NSG4300-FT10', height: 2 },
+          { model: 'NSG6300-HG20', height: 2 },
+          { model: 'NSG6300-HG25', height: 1 }, // 未取得 2U 依据，保留原值
           { model: 'W3300-U100', height: 1 }, // WAF
           { model: 'S3300-VSS20', height: 1 }, // 漏洞扫描
           { model: 'LAS-HKH7M', height: 1 }, // 日志审计

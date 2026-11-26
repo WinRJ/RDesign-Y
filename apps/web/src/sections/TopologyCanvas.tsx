@@ -16,7 +16,7 @@
 import { useMemo, useRef, useState, useCallback } from 'react'
 import type { Device, Link, Project } from '@rdesign/core'
 import {
-  computeEdgeOffsets, describePanel, effectiveLinks, layoutTopology, resolvePanel, MEDIA_HINTS,
+  computeEdgeOffsets, defaultPortsOf, describePanel, effectiveLinks, layoutTopology, resolvePanel, MEDIA_HINTS,
   NODE_W, NODE_H, TYPE_COLORS, MAX_CABLE_LENGTH_M, isValidCableLength, type TopoNode,
 } from '@rdesign/core'
 import { downloadSvg } from '@/lib/export'
@@ -43,6 +43,14 @@ function portHint(device: Device | undefined): { ports: string[]; note: string; 
     return {
       ports: r.panel.ports,
       note: `${device.model}：${describePanel(r.panel.groups)}，共 ${r.panel.ports.length} 口`,
+      mismatch: false,
+    }
+  }
+  const count = defaultPortsOf(device.vendor, device.model)
+  if (count !== undefined) {
+    return {
+      ports: [],
+      note: `${device.model}：公开规格共 ${count} 口，端口命名未收录——只给数量，不猜端口名`,
       mismatch: false,
     }
   }

@@ -19,7 +19,7 @@ import { effectiveLinks } from '../uplink'
 import { STRUCTURE_LABEL } from '../structure'
 import { STRUCTURE_SLOTS, vlansFor, isSlotValid } from './best-practice'
 import { resolvePanel } from './panel'
-import { createDefaultIntent, defaultBgpAs } from './presets'
+import { PRESET, createDefaultIntent, defaultBgpAs, pairedDefaults } from './presets'
 import {
   SWITCH_ROLES,
   type AswKind,
@@ -302,19 +302,21 @@ export function deriveIntents(project: Project, options: DeriveOptions = {}): De
     const peerDevice = peerName ? project.devices.find((d) => d.name === peerName) : undefined
     const peerMgmtIp = peerDevice ? peerDevice.mgmtIp ?? peerDevice.ips?.mgmt : undefined
     const isFirst = (pairKeyOf(device.name)?.index ?? 1) % 2 === 1
+    const pairDefaults = pairedDefaults(isFirst, 'derive')
+    const peerLinkTrunkId = options.peerLinkTrunkId ?? PRESET.peerLinkTrunkId
     const peerLinkPorts = peerLinkOf.get(device.name) ?? []
     const mlagInput = paired
       ? {
           enabled: true,
           domainId: info!.domainId,
-          peerLinkTrunkId: options.peerLinkTrunkId ?? 100,
+          peerLinkTrunkId,
           peerLinkPorts,
           // 心跳复用管理地址：批量规划同款做法（无独立心跳池时），配置里会显式写出该地址
           keepAliveIp: mgmtIp,
           peerKeepAliveIp: peerMgmtIp,
-          priority: isFirst ? 120 : 110,
-          systemNumber: isFirst ? 1 : 2,
-          nodeId: isFirst ? 0 : 1,
+          priority: pairDefaults.mlagPriority,
+          systemNumber: pairDefaults.systemNumber,
+          nodeId: pairDefaults.nodeId,
         }
       : { enabled: false }
 
@@ -339,7 +341,7 @@ export function deriveIntents(project: Project, options: DeriveOptions = {}): De
       if (!peer) continue
       if (pairOf.get(device.name) === peer.name) continue // 已计入 peer-link
       // peer-link 聚合口占 100，其余从 1 起递增，避开冲突
-      if (trunkId === (options.peerLinkTrunkId ?? 100)) trunkId += 1
+      if (trunkId === peerLinkTrunkId) trunkId += 1
       if (isServerSide(peer)) {
         if (link.vlan === undefined) {
           gaps.push({

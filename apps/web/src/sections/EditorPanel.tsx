@@ -16,6 +16,7 @@ import {
   ASW_KINDS,
   ASW_KIND_LABEL,
   datacentersOfAz,
+  defaultHeightOf,
   DEVICE_CATEGORIES,
   ensureDatacenter,
   NET_PLANES,
@@ -1513,8 +1514,10 @@ function DeviceCard({ device, project, onChange, onSlotChange, onRackChange, onD
   }
 
   const applyModel = (model: string, height?: number) => {
-    // 型号带高度：1U 换 2U 常常在原地放不下，走落位入口让它给出「放到哪、为什么」，
-    // 而不是先写进数据再让上架图去重叠
+    // 预置库没给高度时再查公开规格表；仍查不到就不动原高度，由用户手填。
+    // 1U 换 2U 常常在原地放不下，走落位入口让它给出「放到哪、为什么」，
+    // 而不是先写进数据再让上架图去重叠。
+    height = height ?? defaultHeightOf(device.vendor, model)
     if (!height || height === device.height) {
       onChange({ model })
       return

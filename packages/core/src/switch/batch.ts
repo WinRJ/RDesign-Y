@@ -12,6 +12,7 @@ import {
   collectMissing,
   createDefaultIntent,
   defaultBgpAs,
+  pairedDefaults,
 } from './presets'
 import {
   ASW_KINDS,
@@ -253,6 +254,7 @@ export function expandSwitchBatchPlan(plan: SwitchBatchPlan): SwitchBatchExpansi
       const peerHostname = paired
         ? group.nodes?.[peerIndex]?.hostname ?? `${group.hostnamePrefix}${peerIndex + 1}`
         : undefined
+      const pairDefaults = pairedDefaults(i % 2 === 0, 'batch')
       const keepAliveIp = node?.mlag?.keepAliveIp ?? (pools.keepalive ? keepalives[i] : management[i])
       const peerKeepAliveIp = paired
         ? group.nodes?.[peerIndex]?.mlag?.keepAliveIp ?? (pools.keepalive ? keepalives[peerIndex] : management[peerIndex])
@@ -267,7 +269,7 @@ export function expandSwitchBatchPlan(plan: SwitchBatchPlan): SwitchBatchExpansi
       const vlans = node?.vlans ?? (group.vlans ?? []).map((vlan) => ({
         ...vlan,
         ip: vlan.ips?.[i],
-        vrrpPriority: vlan.vrrpPriorities?.[i] ?? (paired ? (i % 2 === 0 ? 120 : 110) : undefined),
+        vrrpPriority: vlan.vrrpPriorities?.[i] ?? (paired ? pairDefaults.vrrpPriority : undefined),
         vrrpVrid: vlan.vrrpVrid ?? ((vlan.id - 1) % 255) + 1,
         ips: undefined,
         vrrpPriorities: undefined,
@@ -302,9 +304,9 @@ export function expandSwitchBatchPlan(plan: SwitchBatchPlan): SwitchBatchExpansi
               keepAliveIp,
               peerKeepAliveIp,
               keepAlivePrefix: pools.keepalive ? parseIpCidr(plan.pools.keepalive!)?.prefix : undefined,
-              priority: node?.mlag?.priority ?? group.mlag?.priority ?? (i % 2 === 0 ? 100 : 200),
-              systemNumber: node?.mlag?.systemNumber ?? (i % 2) + 1,
-              nodeId: node?.mlag?.nodeId ?? i % 2,
+              priority: node?.mlag?.priority ?? group.mlag?.priority ?? pairDefaults.mlagPriority,
+              systemNumber: node?.mlag?.systemNumber ?? pairDefaults.systemNumber,
+              nodeId: node?.mlag?.nodeId ?? pairDefaults.nodeId,
             }
           : { enabled: false },
         ports: mergePorts(group.ports, node?.ports),

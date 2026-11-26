@@ -18,6 +18,7 @@
 export * from './model'
 export * from './limits'
 export * from './catalog'
+export * from './model-specs'
 export * from './hostname'
 export * from './yaml'
 export * from './import-xlsx'

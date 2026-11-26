@@ -5,3 +5,6 @@ dist/
 playwright-report/
 # 真实客户词表约定放在仓库外（../RDesign-词表/customer-words.txt），不得提交。
 customer-words.txt
+
+# 临时交接说明：跨会话交接用，不提交仓库（发完即删）
+枚举值与默认值补充-交接说明.md

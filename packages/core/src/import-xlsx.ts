@@ -13,6 +13,7 @@
 
 import ExcelJS from 'exceljs'
 import { parseIpCidr, parseIpv4, formatIpv4 } from './ip'
+import { defaultHeightOf } from './model-specs'
 import { NET_PLANES, isNetPlane, type NetPlane } from './plane'
 import type { Device, DeviceType, NetworkSegment, Project } from './model'
 import { cellText } from './switch/sanitize-xlsx'
@@ -253,6 +254,7 @@ export async function importDevices(data: Uint8Array, spec: SheetSpec): Promise<
   const out: Device[] = []
   const seen = new Set<string>()
   let heightDefaulted = 0
+  let heightFromModel = 0
 
   for (const { row, values } of rows) {
     const where = `第 ${row} 行`
@@ -281,8 +283,12 @@ export async function importDevices(data: Uint8Array, spec: SheetSpec): Promise<
     }
     let height = Number(values.height)
     if (!values.height) {
-      height = 1
-      heightDefaulted++
+      // 表里有型号时先查公开规格（纯函数，查不到返回 undefined）；
+      // 查不到仍暂填 1U 并在说明里单列，不能把这个暂填值说成已知事实。
+      const fromModel = defaultHeightOf(values.vendor, values.model)
+      height = fromModel ?? 1
+      if (fromModel !== undefined) heightFromModel++
+      else heightDefaulted++
     } else if (!Number.isInteger(height) || height < 1) {
       issues.push({ level: 'error', message: `${where}：高度「${values.height}」必须是 ≥1 的整数` })
       continue
@@ -325,7 +331,8 @@ export async function importDevices(data: Uint8Array, spec: SheetSpec): Promise<
       bmc,
     })
   }
-  if (heightDefaulted > 0) notes.push(`${heightDefaulted} 行没有高度列，按 1U 导入，核对后再用`)
+  if (heightFromModel > 0) notes.push(`${heightFromModel} 行按设备型号的公开规格预填高度（仅补缺失，表内显式值优先），现场核对`)
+  if (heightDefaulted > 0) notes.push(`${heightDefaulted} 行没有高度列且型号未收录，按 1U 导入，核对后再用`)
   return { rows: out, issues, notes }
 }
 

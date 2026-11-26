@@ -179,6 +179,37 @@ export function withStructuralVlans(intent: SwitchIntent): SwitchIntent {
 export const DEFAULT_OSPF_VLAN = 4094
 export const DEFAULT_MLAG_DOMAIN = 1
 
+/**
+ * 成对设备的默认编号与优先级。批量展开与项目派生共用这一处常量：
+ * 两边各写一份 120/110、1/2、0/1，改一处漏一处会让同一对设备配出相反的主备。
+ *
+ * 来源：VRRP 主 120 / 备 110（高于缺省 100 且两台错开）；
+ * systemNumber 1/2 来自新华三 M-LAG 模板，nodeId 0/1 来自中兴跨机架聚合模板；
+ * peerLinkTrunkId 100 沿用参考模板（PRESET.peerLinkTrunkId）。
+ *
+ * M-LAG 节点优先级两个入口当前取值不同：batch 用 100/200（越小越优），
+ * derive 用 120/110。出处未确认，不擅自改配置语义，先按原行为分列；
+ * 待定方向后合并（见 docs/枚举与默认值清单.md §四 #3）。
+ */
+export const VRRP_PRIORITY = { primary: 120, secondary: 110 } as const
+export const MLAG_SYSTEM_NUMBER = { primary: 1, secondary: 2 } as const
+export const MLAG_NODE_ID = { primary: 0, secondary: 1 } as const
+export const MLAG_PRIORITY_BY_ENTRY = {
+  batch: { primary: 100, secondary: 200 },
+  derive: { primary: 120, secondary: 110 },
+} as const
+
+/** 按 pair 内主/备取默认值；调用方只传 isPrimary，不再各写一份三元表达式。 */
+export function pairedDefaults(isPrimary: boolean, entry: keyof typeof MLAG_PRIORITY_BY_ENTRY) {
+  const priority = MLAG_PRIORITY_BY_ENTRY[entry]
+  return {
+    vrrpPriority: isPrimary ? VRRP_PRIORITY.primary : VRRP_PRIORITY.secondary,
+    mlagPriority: isPrimary ? priority.primary : priority.secondary,
+    systemNumber: isPrimary ? MLAG_SYSTEM_NUMBER.primary : MLAG_SYSTEM_NUMBER.secondary,
+    nodeId: isPrimary ? MLAG_NODE_ID.primary : MLAG_NODE_ID.secondary,
+  }
+}
+
 /** 最佳实践中的角色/平面 AS 基线；未定义的角色不猜 AS。 */
 export function defaultBgpAs(role: SwitchIntent['role'], plane: SwitchIntent['plane']): number | undefined {
   if (role === 'ASW') return 65100

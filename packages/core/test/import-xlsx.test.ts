@@ -160,6 +160,31 @@ await testAsync('缺 U 位报错，缺高度按 1U 并留说明', async () => {
   assert.ok(r.notes.some((n) => n.includes('按 1U')))
 })
 
+await testAsync('缺高度时按型号公开规格预填，未收录仍按 1U 并分别说明', async () => {
+  const data = await sheet(
+    ['主机名', '类型', '型号', '机柜', 'U位'],
+    [
+      ['srv-01', '服务器', 'R3810 G6', 'R01', 10],
+      ['srv-02', '服务器', 'NOT-A-MODEL', 'R01', 12],
+    ],
+  )
+  const r = await importDevices(data, spec({ name: 1, type: 2, model: 3, rack: 4, u: 5 }))
+  assert.strictEqual(r.issues.length, 0)
+  assert.strictEqual(r.rows[0].height, 2, '公开规格写明 2U，应预填而非一律 1U')
+  assert.strictEqual(r.rows[1].height, 1)
+  assert.ok(r.notes.some((n) => n.includes('公开规格预填')))
+  assert.ok(r.notes.some((n) => n.includes('型号未收录')))
+})
+
+await testAsync('表内显式高度不被型号默认值覆盖', async () => {
+  const data = await sheet(
+    ['主机名', '类型', '型号', '机柜', 'U位', '高度'],
+    [['srv-01', '服务器', 'R3810 G6', 'R01', 10, 3]],
+  )
+  const r = await importDevices(data, spec({ name: 1, type: 2, model: 3, rack: 4, u: 5, height: 6 }))
+  assert.strictEqual(r.rows[0].height, 3)
+})
+
 await testAsync('表内设备名重复直接报错', async () => {
   const data = await sheet(
     ['主机名', '类型', '机柜', 'U位'],

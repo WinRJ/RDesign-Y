@@ -1,10 +1,15 @@
 import assert from 'node:assert'
 import {
+  MLAG_NODE_ID,
+  MLAG_PRIORITY_BY_ENTRY,
+  MLAG_SYSTEM_NUMBER,
+  VRRP_PRIORITY,
   createDefaultIntent,
   defaultBgpAs,
   expandSwitchBatchPlan,
   generateSwitchBatch,
   generateSwitchDefaults,
+  pairedDefaults,
   parseSwitchBatchPlan,
   switchBatchPlanTemplate,
   withBestPracticeDefaults,
@@ -49,6 +54,26 @@ function plan(count = 2): SwitchBatchPlan {
   }
 }
 
+section('成对默认值单一事实源')
+test('主备编号与 VRRP 优先级共用常量，M-LAG 优先级两入口按原行为分列', () => {
+  assert.deepStrictEqual(pairedDefaults(true, 'batch'), {
+    vrrpPriority: VRRP_PRIORITY.primary,
+    mlagPriority: MLAG_PRIORITY_BY_ENTRY.batch.primary,
+    systemNumber: MLAG_SYSTEM_NUMBER.primary,
+    nodeId: MLAG_NODE_ID.primary,
+  })
+  assert.deepStrictEqual(pairedDefaults(false, 'derive'), {
+    vrrpPriority: VRRP_PRIORITY.secondary,
+    mlagPriority: MLAG_PRIORITY_BY_ENTRY.derive.secondary,
+    systemNumber: MLAG_SYSTEM_NUMBER.secondary,
+    nodeId: MLAG_NODE_ID.secondary,
+  })
+  assert.ok(
+    MLAG_PRIORITY_BY_ENTRY.batch.primary !== MLAG_PRIORITY_BY_ENTRY.derive.primary,
+    '两入口 M-LAG 优先级口径仍不同，待定方向；此处钉住现状，防止静默漂移',
+  )
+})
+
 section('最佳实践可编辑默认值')
 test('AS 按角色与平面预填，显式值不被覆盖', () => {
   assert.strictEqual(defaultBgpAs('ASW', 'mgmt'), 65100)
@@ -78,10 +103,14 @@ test('双机自动配对、地址分配、iBGP 与 VRRP 优先级', () => {
   assert.strictEqual(first.routing?.bgp?.peers?.[0]?.address, second.loopback?.ip)
   assert.strictEqual(first.routing?.bgp?.as, 65100)
   assert.strictEqual(first.routing?.ospf?.interlinkVlan, 4094)
-  assert.strictEqual(first.vlans?.[0]?.vrrpPriority, 120)
-  assert.strictEqual(second.vlans?.[0]?.vrrpPriority, 110)
-  assert.strictEqual(first.mlag?.systemNumber, 1)
-  assert.strictEqual(second.mlag?.systemNumber, 2)
+  assert.strictEqual(first.vlans?.[0]?.vrrpPriority, VRRP_PRIORITY.primary)
+  assert.strictEqual(second.vlans?.[0]?.vrrpPriority, VRRP_PRIORITY.secondary)
+  assert.strictEqual(first.mlag?.priority, MLAG_PRIORITY_BY_ENTRY.batch.primary)
+  assert.strictEqual(second.mlag?.priority, MLAG_PRIORITY_BY_ENTRY.batch.secondary)
+  assert.strictEqual(first.mlag?.systemNumber, MLAG_SYSTEM_NUMBER.primary)
+  assert.strictEqual(second.mlag?.systemNumber, MLAG_SYSTEM_NUMBER.secondary)
+  assert.strictEqual(first.mlag?.nodeId, MLAG_NODE_ID.primary)
+  assert.strictEqual(second.mlag?.nodeId, MLAG_NODE_ID.secondary)
 })
 
 test('奇数最后一台独立，多对域号递增', () => {

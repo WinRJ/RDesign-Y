@@ -40,6 +40,11 @@ export {
   defaultBgpAs,
   DEFAULT_OSPF_VLAN,
   DEFAULT_MLAG_DOMAIN,
+  VRRP_PRIORITY,
+  MLAG_SYSTEM_NUMBER,
+  MLAG_NODE_ID,
+  MLAG_PRIORITY_BY_ENTRY,
+  pairedDefaults,
   usesBestPracticeVlans,
 } from './presets'
 export {
