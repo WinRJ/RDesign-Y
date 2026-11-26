@@ -390,7 +390,7 @@ function writeHuaweiRouting(w: CfgWriter, intent: SwitchIntent): void {
 
   if (ospf.enabled) {
     w.comment('OSPF 互联 VLAN：M-LAG peer-link 上跑 p2p（项目级参数，按本项目 IP 规划取值）')
-    if (ospf.interlinkVlan !== undefined) {
+    if (isValidVlanId(ospf.interlinkVlan)) {
       w.open(`vlan ${ospf.interlinkVlan}`)
       w.add('name Ospf-Link')
       w.add('quit')
@@ -404,13 +404,13 @@ function writeHuaweiRouting(w: CfgWriter, intent: SwitchIntent): void {
       w.add('quit')
       w.close()
     } else {
-      w.comment(`OSPF 互联 VLAN 未提供：vlan ${TODO} + interface Vlanif${TODO}（项目级参数，禁止猜）`)
+      w.comment(`OSPF 互联 VLAN 未提供或越界：vlan ${TODO} + interface Vlanif${TODO}（项目级参数，禁止猜）`)
     }
 
     w.add(SEP)
     w.open(`ospf ${ospf.processId} router-id ${orTodo(ospf.routerId)}`)
     w.add('silent-interface all')
-    if (ospf.interlinkVlan !== undefined) w.add(`undo silent-interface Vlanif${ospf.interlinkVlan}`)
+    if (isValidVlanId(ospf.interlinkVlan)) w.add(`undo silent-interface Vlanif${ospf.interlinkVlan}`)
     else w.add(`undo silent-interface Vlanif${TODO}`)
     w.add('spf-schedule-interval 10')
     w.add('bandwidth-reference 100000')

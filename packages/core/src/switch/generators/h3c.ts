@@ -323,7 +323,7 @@ function writeH3cRouting(w: CfgWriter, intent: SwitchIntent): void {
 
   if (ospf.enabled) {
     w.comment('OSPF 互联 VLAN：M-LAG peer-link 上跑 p2p（项目级参数）')
-    if (ospf.interlinkVlan !== undefined) {
+    if (isValidVlanId(ospf.interlinkVlan)) {
       w.open(`vlan ${ospf.interlinkVlan}`)
       w.add('name Ospf-Link')
       w.add('quit')
@@ -336,14 +336,14 @@ function writeH3cRouting(w: CfgWriter, intent: SwitchIntent): void {
       w.add('quit')
       w.close()
     } else {
-      w.comment(`OSPF 互联 VLAN 未提供：vlan ${TODO}（项目级参数，禁止猜）`)
+      w.comment(`OSPF 互联 VLAN 未提供或越界：vlan ${TODO}（项目级参数，禁止猜）`)
     }
 
     w.add(SEP)
     w.open(`ospf ${ospf.processId} router-id ${orTodo(ospf.routerId)}`)
     w.add('non-stop-routing')
     w.add('silent-interface all')
-    w.add(`undo silent-interface vlan ${ospf.interlinkVlan ?? TODO}`)
+    w.add(`undo silent-interface vlan ${isValidVlanId(ospf.interlinkVlan) ? ospf.interlinkVlan : TODO}`)
     w.add('spf-schedule-interval 10')
     w.add('bandwidth-reference 100000')
     w.enter(`area ${ospf.area}`)

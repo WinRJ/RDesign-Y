@@ -16,6 +16,7 @@ import {
 } from './types'
 import { defaultPlaneOfRole, isSlotValid, unexpectedVlans } from './best-practice'
 import { parseHostname } from './naming'
+import { MIN_VLAN_ID, MAX_VLAN_ID, isValidVlanId, MIN_MTU, MAX_MTU, isValidMtu } from '../limits'
 import type { ValidationIssue } from '../yaml'
 
 /**
@@ -63,6 +64,10 @@ export function parseSwitchIntent(text: string): { intent?: SwitchIntent; issues
         seen.set(v.id, i)
       }
       if (typeof v?.name !== 'string' || !v.name) issues.push({ level: 'error', message: `vlans[${i}] 缺少 name` })
+      // MTU 同一防线：填 0 / 负数 / 999999 会原样进「mtu N」刷进设备。合法范围 1500-65535。
+      if (v?.mtu != null && !isValidMtu(v.mtu)) {
+        issues.push({ level: 'error', message: `vlans[${i}] 的 mtu ${v.mtu} 超出范围（${MIN_MTU}-${MAX_MTU}）` })
+      }
     })
   }
   if (it.mgmt !== undefined && typeof it.mgmt !== 'object') issues.push({ level: 'error', message: 'mgmt 必须是对象' })
@@ -136,6 +141,11 @@ export function parseSwitchIntent(text: string): { intent?: SwitchIntent; issues
   }
   if (it.routing?.ospf?.interlinkVlan != null && typeof it.routing.ospf.interlinkVlan !== 'number') {
     issues.push({ level: 'error', message: 'routing.ospf.interlinkVlan 必须是数字；缺省时由调用方预填最佳实践默认值' })
+  }
+  // 它是 VLAN 语义（IEEE 802.1Q），但此前只判类型不判范围：99999 会一路拼出
+  // 「interface Vlanif99999」非法命令。与 Link.vlan / device.vlans 同一防线。
+  if (typeof it.routing?.ospf?.interlinkVlan === 'number' && !isValidVlanId(it.routing.ospf.interlinkVlan)) {
+    issues.push({ level: 'error', message: `routing.ospf.interlinkVlan 须为 ${MIN_VLAN_ID}-${MAX_VLAN_ID} 的整数（收到 ${it.routing.ospf.interlinkVlan}）` })
   }
   if (it.routing?.bgp?.as != null && typeof it.routing.bgp.as !== 'number') {
     issues.push({ level: 'error', message: 'routing.bgp.as 必须是数字；缺省时由调用方按角色与平面预填' })

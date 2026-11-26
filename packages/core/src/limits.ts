@@ -63,3 +63,16 @@ export function isValidCableLength(n: unknown): boolean {
 export function isValidBatchCount(n: unknown): boolean {
   return typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= MAX_BATCH_COUNT
 }
+
+/**
+ * VLAN-IF 网关 MTU 范围（字节）。
+ * 下限 1500：以太网标准 MTU；网关接口不会低于这个值（低于标准值没有部署意义）。
+ * 上限 65535：IP 头 Total Length 是 16 位，物理上限。中间的巨帧（9000 / 9216 / 12288）都合法。
+ * 为什么单独设：MTU 此前无任何防线，填 0 / 负数 / 999999 会原样进「mtu N」命令刷进设备。
+ */
+export const MIN_MTU = 1500
+export const MAX_MTU = 65_535
+/** 合法网关 MTU：1500~65535 的整数。校验 / 生成兜底共用。 */
+export function isValidMtu(n: unknown): boolean {
+  return typeof n === 'number' && Number.isInteger(n) && n >= MIN_MTU && n <= MAX_MTU
+}

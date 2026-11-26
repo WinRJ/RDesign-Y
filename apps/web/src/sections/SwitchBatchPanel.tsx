@@ -14,6 +14,9 @@ import {
   MIN_VLAN_ID,
   MAX_VLAN_ID,
   isValidVlanId,
+  MIN_MTU,
+  MAX_MTU,
+  isValidMtu,
   type NetPlane,
   type NetworkStructure,
   type SwitchBatchPlan,
@@ -116,6 +119,34 @@ export default function SwitchBatchPanel({ projectName }: { projectName: string 
           intents: [],
           configs: [],
           issues: [{ level: 'error' as const, message: `VLAN ID「${vlan.id}」超出范围（须为 ${MIN_VLAN_ID}-${MAX_VLAN_ID} 的整数）` }],
+        })
+        setSelected(0)
+        return
+      }
+    }
+    // OSPF 互联 VLAN 同样拦：它语义上就是 VLAN（缺省预填 4094），但此前没走 isValidVlanId，
+    // 输 99999 会一路进生成器拼出「interface Vlanif99999」非法命令。与上面 VLAN ID 同模式。
+    if (ospfEnabled && ospfVlan.trim() !== '') {
+      const v = Number(ospfVlan)
+      if (!isValidVlanId(v)) {
+        setResult({
+          intents: [],
+          configs: [],
+          issues: [{ level: 'error' as const, message: `OSPF VLAN「${ospfVlan}」超出范围（须为 ${MIN_VLAN_ID}-${MAX_VLAN_ID} 的整数）` }],
+        })
+        setSelected(0)
+        return
+      }
+    }
+    // VLAN-IF 网关 MTU 同样拦：填 0 / 负数 / 999999 会原样进「mtu N」命令。合法 1500-65535。
+    for (const vlan of vlans) {
+      if (vlan.mtu.trim() === '') continue
+      const m = Number(vlan.mtu)
+      if (!isValidMtu(m)) {
+        setResult({
+          intents: [],
+          configs: [],
+          issues: [{ level: 'error' as const, message: `MTU「${vlan.mtu}」超出范围（须为 ${MIN_MTU}-${MAX_MTU} 的整数）` }],
         })
         setSelected(0)
         return

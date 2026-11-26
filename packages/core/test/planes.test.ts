@@ -231,6 +231,29 @@ test('未提供 OSPF 互联 VLAN 时输出待补充并列入清单', () => {
   has(t, 'routing.ospf.interlinkVlan')
 })
 
+test('OSPF 互联 VLAN 越界（99999）被过滤，不进 vlan / Vlanif 命令', () => {
+  // interlinkVlan 是 VLAN 语义（1-4094），此前只判 undefined 不判范围：填 99999 会一路拼出
+  // 「interface Vlanif99999」非法命令。生成兜底改用 isValidVlanId 判定，越界走未提供分支。
+  const i = baseIntent()
+  i.routing!.ospf!.interlinkVlan = 99999
+  const t = generateHuaweiDefaults(i)
+  lacks(t, 'vlan 99999')
+  lacks(t, 'interface Vlanif99999')
+  lacks(t, 'undo silent-interface Vlanif99999')
+  // 走的是「未提供或越界」分支，不猜
+  has(t, 'OSPF 互联 VLAN 未提供或越界')
+})
+
+test('VLAN-IF 网关 MTU 越界被过滤，不进 mtu 命令', () => {
+  // 网关 MTU 此前无任何防线：填 999999 会原样进「mtu 999999」命令。planGateways 兜底过滤非法值。
+  const i = baseIntent({
+    vlans: [{ id: 92, name: 'v92', cidr: '10.0.0.0/24', ip: '10.0.0.1', gatewayEnabled: true, mtu: 999999 }],
+  })
+  const t = generateHuaweiDefaults(i)
+  has(t, 'interface Vlanif92') // 网关本身照常生成
+  lacks(t, 'mtu 999999')
+})
+
 test('未启用路由时整节不生成（不臆造 OSPF/BGP）', () => {
   const i = baseIntent()
   i.routing = undefined

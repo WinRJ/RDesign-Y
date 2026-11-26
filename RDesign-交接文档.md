@@ -1365,6 +1365,7 @@ rdesign envcheck <采集.json> [--project 项目.yaml] [-o 报告.md]     # v2 �
 | 工作区（2026-11-26 机柜 U 数封顶 60U） | 上架图逐 U 渲染，`Rack.units` 无上限时输一个大数会生成几十万个节点把页面卡死。新增 `core/src/limits.ts` 收口全部规划数值上限（`MAX_RACK_UNITS=60`、VLAN 1-4094、长度 10000m、批量 256）与 `isValidRackUnits / clampRackUnits / rackUnitsOf`；`validateProject` 报「总 U 数非法」与「超过物理上限」两类 error，表单 U 数改严格 1-60 整数并硬拒超范围输入；Web 上架图 / SVG / Excel / `placeDevice` / `resolveDrop` 统一按夹取后的有效 U 数画，越界设备点名「未绘制」且禁用 Excel 导出，卡头保留原始 U 数；链路长度 / VLAN / 批量数量录入侧同步硬约束，`switch/batch.ts` 的 256 改为引用同一常量；`layout.ts` 与上架图 Excel 的 `Math.max(...arr)` 改 `reduce` 防清单过大时栈溢出。新增 `limits.test.ts` 24 项（常量 / 夹取 / 校验 / 脏数据渲染兜底 / 同类防护回归），core 31 文件 525 条（§5.1、§6.2、§9.1、§12.21） |
 | 工作区（2026-11-26 连线表右侧表单按交换机分组） | 连线表页签的右侧编辑面板从「按链路平铺」改为「每台交换机一个一级菜单」：新增 `core/src/renderers/lld.ts` 的 `buildSwitchWiringRows(project, switchId)`，与 `buildSwitchWiring` 共用行序与方向判定，本端端口 / 对端设备 / 对端端口三列逐格同源；派生上联只读（带 `derived` 标记，入口指向设备卡「上联交换机」，避免改了被下次派生覆盖），手工链路行内可改本端端口 / 对端 / 介质 / 长度 / VLAN / 说明并删。RJ 2026-11-26 再定：不做「下拉选一台」的单选，**所有交换机都作为可折叠一级菜单列出**（菜单名即交换机名，角色/机柜/U位/条数放展开后首行 meta），每台各自可折叠、各自可添加，与中间表每台一节的展示完全对齐。选这条而不做「中间表行内编辑」：中间表是交付视图，要打印、要 `overflow-x-auto`、要对齐 LLD 列，把 input 塞进单元格会破坏列宽与排版。`switch-wiring.test.ts` +6 项（表单与表逐格同源、方向判定、两端各一次、派生标记、非交换机无行、悬空链路），core 31 文件 531 条（§6.3.2、§9.1、§9.2、§12.22） |
 | 工作区（2026-11-26 VLAN 限制 1-4094 与一级菜单字号） | ① **VLAN 一律 1-4094 且生成侧过滤**：`validateProject` 补对设备声明 `vlans` 的逐项校验（此前只校验链路与网段，设备 vlans 漏了——这是 RJ 实测「负数进配置」的缺口）；配置生成三层兜底：链路配置 `vendors/huawei.ts` 的 `vlanSet` 与 access VLAN、设备级默认配置 `switch/generators` 五家（huawei / h3c / maipu / ruijie / zte）的 vlan 列表、`switch/plan.ts` 的 `allowVlans` 与 `pvid`，全部 `isValidVlanId` 过滤，绝不出「vlan -1」；批量规划 `SwitchBatchPanel` 的 VLAN ID 输入框补范围校验（输 -1 拦下并说原因）。② **一级菜单字号**：连线表右侧交换机一级菜单标题从 11px 加大到 14px（`text-sm`），`Section` 加可选 `titleClassName`（缺省仍 11px，不影响其他分区）。`limits.test.ts` +1、`golden.test.ts` +1、`planes.test.ts` +1，core 31 文件 534 条（§6.2、§6.3.2、§12.23） |
+| 工作区（2026-11-26 边界与越界系统排查） | 继 VLAN 1-4094 后系统排查所有用户可填数值字段，扫出三处三层防线缺失并补齐。① **OSPF 互联 VLAN**（`routing.ospf.interlinkVlan`）此前三层全缺：批量面板输入框不校验、intent 校验只判类型不判范围、五厂商生成器原样输出，填 99999 会一路拼出「interface Vlanif99999」非法命令——`SwitchBatchPanel` 补录入校验、`intent-yaml.ts` 补范围 error、`batch.ts` 的 `validatePlanShape` 补 error、`switch/generators` 五家改用 `isValidVlanId` 判定（越界走未提供分支）。② **VLAN-IF 网关 MTU**（`vlans[].mtu`）三层全缺：`limits.ts` 新增 `MIN_MTU=1500` / `MAX_MTU=65535` / `isValidMtu`、`intent-yaml.ts` 补 error、`switch/gateway.ts` 的 `planGateways` 兜底过滤非法 mtu（一处覆盖五厂商）、`SwitchBatchPanel` 补录入校验。③ **拓扑拖拽坐标**（`Device.pos`）三层全缺：`validateProject` 报非有限数 error、`layout.ts` 渲染兜底把非法 pos 退回自动布局。`planes.test.ts` +2、`limits.test.ts` +1，core 31 文件 537 条（§6.2、§12.24） |
 
 ---
 
@@ -1464,6 +1465,17 @@ rdesign envcheck <采集.json> [--project 项目.yaml] [-o 报告.md]     # v2 �
     设备级默认配置 `switch/generators/*.ts`、`switch/plan.ts` 的 allowVlans / pvid）对脏数据过滤非法值，
     绝不出「vlan -1」这种非法命令。代价：脏数据里的非法 VLAN 会被静默过滤掉（不生成对应命令），
     需要靠 `validateProject` 点名回去修，而不是让命令刷进设备报错。
+
+24. **边界与越界补两层：OSPF 互联 VLAN、网关 MTU、拓扑拖拽坐标**（2026-11-26，§6.2）：
+    继 VLAN 1-4094 之后系统排查所有用户可填数值字段，扫出三处三层防线缺失并补齐——
+    ① `routing.ospf.interlinkVlan`（OSPF 互联 VLAN）此前三层全缺：批量面板输入框不校验、intent 校验只判
+    类型不判范围、五厂商生成器原样输出，填 99999 会一路拼出「interface Vlanif99999」非法命令（与 VLAN 限制同类）；
+    ② `vlans[].mtu`（VLAN-IF 网关 MTU）三层全缺：`limits.ts` 此前无 MTU 常量、填 0/负数/999999 会原样进「mtu N」
+    命令；新增 `MIN_MTU=1500` / `MAX_MTU=65535`（下限取以太网标准、上限取 IP 头 16 位物理上限，中间巨帧
+    9000/9216/12288 都合法）；③ `Device.pos`（拓扑拖拽坐标）三层全缺：手写 YAML 塞 NaN/Infinity 会让拓扑画布
+    出现 translate(NaN,NaN) 整张异常图，渲染兜底把非法 pos 退回自动布局、`validateProject` 报 error 点名。
+    其余低优先缺口（`trunkId` / `mlagId` / `domainId` / `bgp.as` / `vtyRange` 等设备内部编号无范围）本轮未动：
+    只产出非法命令不会拖死页面，按需后续评估。
 
 ---
 

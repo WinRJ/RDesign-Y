@@ -3,7 +3,7 @@
 
 import { load as yamlLoad } from 'js-yaml'
 import { formatIpv4, inCidr, parseIpCidr, parseIpv4 } from '../ip'
-import { MAX_BATCH_COUNT } from '../limits'
+import { MAX_BATCH_COUNT, MIN_VLAN_ID, MAX_VLAN_ID, isValidVlanId } from '../limits'
 import type { ValidationIssue } from '../yaml'
 import { generateSwitchDefaults } from './registry'
 import { validatePortPlan } from './plan'
@@ -155,6 +155,11 @@ function validatePlanShape(plan: SwitchBatchPlan): ValidationIssue[] {
     if (group.plane && !NET_PLANES.includes(group.plane)) issues.push(issue(`${at} plane 不受支持`))
     if (group.aswKind && !ASW_KINDS.includes(group.aswKind)) issues.push(issue(`${at} aswKind 不受支持`))
     if (group.nodes && group.nodes.length !== group.count) issues.push(issue(`${at} nodes 数量必须等于 count`))
+    // OSPF 互联 VLAN 是 VLAN 语义（1-4094），但此前没校验范围：填 99999 会一路进生成器拼出
+    // 「interface Vlanif99999」非法命令。与 vlans[].id 同一防线，缺省（false）时不校验。
+    if (typeof group.routing?.ospf === 'object' && group.routing.ospf.interlinkVlan != null && !isValidVlanId(group.routing.ospf.interlinkVlan)) {
+      issues.push(issue(`${at} routing.ospf.interlinkVlan 必须是 ${MIN_VLAN_ID}-${MAX_VLAN_ID} 的整数`))
+    }
     for (const [vi, vlan] of (group.vlans ?? []).entries()) {
       if (vlan.ips && vlan.ips.length !== group.count) issues.push(issue(`${at} vlans[${vi}].ips 数量必须等于 count`))
       if (vlan.vrrpPriorities && vlan.vrrpPriorities.length !== group.count) issues.push(issue(`${at} vlans[${vi}].vrrpPriorities 数量必须等于 count`))

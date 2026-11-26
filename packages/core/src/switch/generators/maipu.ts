@@ -346,7 +346,7 @@ function writeMaipuRouting(w: CfgWriter, intent: SwitchIntent): void {
 
   if (ospf.enabled) {
     w.comment('OSPF 互联 VLAN：M-LAG peer-link 上跑 p2p（项目级参数）')
-    if (ospf.interlinkVlan !== undefined) {
+    if (isValidVlanId(ospf.interlinkVlan)) {
       w.open(`interface vlan${ospf.interlinkVlan}`)
       w.add('description Ospf-Link')
       w.add(`ip address ${orTodo(ospf.interlinkIp)} ${prefixToMask(ospf.interlinkPrefix)}`)
@@ -354,14 +354,14 @@ function writeMaipuRouting(w: CfgWriter, intent: SwitchIntent): void {
       w.add('exit')
       w.close()
     } else {
-      w.comment(`OSPF 互联 VLAN 未提供：vlan ${TODO}（项目级参数，禁止猜）`)
+      w.comment(`OSPF 互联 VLAN 未提供或越界：vlan ${TODO}（项目级参数，禁止猜）`)
     }
 
     w.add(SEP)
     w.open(`router ospf ${ospf.processId}`)
     w.add(`router-id ${orTodo(ospf.routerId)}`)
     w.add('passive-interface default')
-    w.add(`no passive-interface vlan${ospf.interlinkVlan ?? TODO}`)
+    w.add(`no passive-interface vlan${isValidVlanId(ospf.interlinkVlan) ? ospf.interlinkVlan : TODO}`)
     for (const n of ospf.networks) {
       w.add(`network ${n.ip} ${prefixToWildcard(n.prefix) ?? TODO} area ${ospf.area}`)
     }

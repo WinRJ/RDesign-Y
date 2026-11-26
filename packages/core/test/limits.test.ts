@@ -165,6 +165,17 @@ test('设备 vlans 含非法值（负数 / 越界）报 error，合法值放行'
   assert.ok(!msgs(mk([1, 4094])).some((m) => m.includes('非法值')), '1-4094 合法值不报错')
 })
 
+test('设备拓扑坐标含非有限数（NaN / Infinity）报 error，合法有限数放行', () => {
+  const mk = (pos: { x: number; y: number }): Project => {
+    const p = proj([dev('sw', 'k1', 5)])
+    p.devices[0].pos = pos
+    return p
+  }
+  assert.ok(msgs(mk({ x: Number.NaN, y: 0 })).some((m) => m.includes('拓扑坐标非法')), 'NaN x 须点名')
+  assert.ok(msgs(mk({ x: 0, y: Number.POSITIVE_INFINITY })).some((m) => m.includes('拓扑坐标非法')), 'Infinity y 须点名')
+  assert.ok(!msgs(mk({ x: 120, y: 45 })).some((m) => m.includes('拓扑坐标非法')), '有限数合法坐标不报错')
+})
+
 section('渲染兜底：脏数据不产生海量节点')
 
 test('SVG：units=999999 时行数与画布高度仍受 60U 约束，并写明越界', () => {

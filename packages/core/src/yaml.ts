@@ -308,6 +308,11 @@ export function validateProject(p: Project): ValidationIssue[] {
     if (d.bmc?.ip && parseIpv4(d.bmc.ip) === undefined) {
       issues.push({ level: 'error', message: `设备 ${d.name} 的带外管理 IP 格式非法：${d.bmc.ip}` })
     }
+    // 拓扑图拖拽坐标：手写 YAML 塞 NaN / Infinity 会让画布出现 translate(NaN,NaN) 整张异常图。
+    // 这里点名报出来；layout.ts 的渲染兜底会把非法 pos 退回自动布局，但不写回数据。
+    if (d.pos && (!Number.isFinite(d.pos.x) || !Number.isFinite(d.pos.y))) {
+      issues.push({ level: 'error', message: `设备 ${d.name} 的拓扑坐标非法（x=${d.pos.x}, y=${d.pos.y}，须为有限数）` })
+    }
   }
 
   // U 位冲突检测（同机柜）：同一 U 只能装一台，重叠即 error

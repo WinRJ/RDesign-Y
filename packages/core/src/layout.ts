@@ -73,7 +73,11 @@ export function layoutTopology(project: Project): { nodes: TopoNode[]; edges: To
     const offsetX = (width - rowWidth) / 2
     devs.forEach((d, i) => {
       const auto = { x: offsetX + i * (NODE_W + COL_GAP), y: 40 + rowIdx * (NODE_H + LAYER_GAP) }
-      if (d.pos) nodes.push({ device: d, x: d.pos.x, y: d.pos.y, manual: true })
+      // pos 只在「有限数」时才当手动坐标用：手写 YAML 塞 NaN/Infinity 会让拓扑画布出现
+      // translate(NaN,NaN) 整张异常图。这里退回自动布局、不写回数据——非法 pos 仍由校验点名。
+      const pos =
+        d.pos && Number.isFinite(d.pos.x) && Number.isFinite(d.pos.y) ? d.pos : undefined
+      if (pos) nodes.push({ device: d, x: pos.x, y: pos.y, manual: true })
       else nodes.push({ device: d, ...auto, manual: false })
     })
   })
