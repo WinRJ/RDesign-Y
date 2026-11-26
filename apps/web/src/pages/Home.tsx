@@ -12,8 +12,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Link, Project } from '@rdesign/core'
 import { useProject } from '@/hooks/useProject'
-import { projectToYaml, parseProject, uid } from '@rdesign/core'
-import { downloadFile } from '@/lib/export'
+import {
+  projectToYaml, parseProject, uid,
+  renderImportTemplateXlsx, importWorkbook, mergeWorkbookIntoProject,
+  renderLldXlsx, deriveIntents,
+} from '@rdesign/core'
+import { downloadFile, downloadXlsx } from '@/lib/export'
 import { afterDeleteProject, toggleExpanded, withExpanded } from '@/lib/projectTree'
 import EditorPanel, { type MainTab } from '@/sections/EditorPanel'
 import TopologyCanvas from '@/sections/TopologyCanvas'
@@ -78,6 +82,7 @@ export default function Home() {
   } = useProject()
   const [activeTab, setActiveTab] = useState<MainTab>('project')
   const [importError, setImportError] = useState<string | null>(null)
+  const [importNote, setImportNote] = useState<string | null>(null)
   const [newProjectName, setNewProjectName] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
   // 待删除的项目 id：确认框删的是「列表里点中的那个」，不一定是当前项目
@@ -88,6 +93,7 @@ export default function Home() {
   const [expandedIds, setExpandedIds] = useState<string[]>(() => [currentId])
   const [saved, setSaved] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+  const excelRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     setExpandedIds((prev) => withExpanded(prev, currentId))
@@ -113,6 +119,46 @@ export default function Home() {
         setTimeout(() => setImportError(null), 5000)
       }
     })
+  }
+
+  // Excel 导入：按 sheet 名识别台账与连线，合并进当前项目。
+  // 与 YAML 导入同样「先看问题再覆盖」：有 error 就不写，避免半份规划把好数据冲掉。
+  const onImportExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    try {
+      const data = new Uint8Array(await file.arrayBuffer())
+      const result = await importWorkbook(data)
+      const errors = result.issues.filter((i) => i.level === 'error')
+      if (errors.length > 0) {
+        setImportError(errors.map((i) => i.message).slice(0, 3).join('；'))
+        setTimeout(() => setImportError(null), 8000)
+        return
+      }
+      const merged = mergeWorkbookIntoProject(project, result)
+      setProject(merged.project)
+      setImportError(null)
+      const note = `${result.rows.length} 台设备、${result.links.length} 条连线已导入${result.notes.length ? `（${result.notes[0]}）` : ''}`
+      setImportNote(note)
+      setTimeout(() => setImportNote(null), 8000)
+      setActiveTab('rack')
+    } catch (error) {
+      setImportError(`Excel 导入失败：${(error as Error).message}`)
+      setTimeout(() => setImportError(null), 8000)
+    }
+  }
+
+  // LLD 导出：传 deriveIntents 派生出的意图，补齐 VLAN/网关等配置相关表；
+  // 派生失败不阻断导出——台账版 LLD 仍可用，缺的表会写 <待补充> 并进缺口清单。
+  const onExportLld = async () => {
+    let intents: ReturnType<typeof deriveIntents>['intents'] = []
+    try {
+      intents = deriveIntents(project).intents
+    } catch {
+      intents = []
+    }
+    await downloadXlsx(`${project.name}-LLD.xlsx`, await renderLldXlsx(project, intents))
   }
 
   const handleCreate = () => {
@@ -233,8 +279,18 @@ export default function Home() {
 
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <input ref={fileRef} type="file" accept=".yaml,.yml,.txt" className="hidden" onChange={onImport} />
+          <input ref={excelRef} type="file" accept=".xlsx" className="hidden" onChange={onImportExcel} />
+          <Button variant="ghost" size="sm" title="下载 Excel 导入模板（服务器 / 网络设备 / 交换机连线 / 带外连线）" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={async () => downloadXlsx('RDesign-导入模板.xlsx', await renderImportTemplateXlsx())}>
+            <Download className="h-3.5 w-3.5" /> 模板
+          </Button>
+          <Button variant="ghost" size="sm" title="按模板导入 Excel，生成上架图与连线表" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={() => excelRef.current?.click()}>
+            <Upload className="h-3.5 w-3.5" /> Excel
+          </Button>
+          <Button variant="ghost" size="sm" title="导出 LLD（含上架图、接线表、设备信息）" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={onExportLld}>
+            <Download className="h-3.5 w-3.5" /> LLD
+          </Button>
           <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={() => fileRef.current?.click()}>
-            <Upload className="h-3.5 w-3.5" /> 导入
+            <Upload className="h-3.5 w-3.5" /> YAML
           </Button>
           <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={handleSave}>
             <Save className="h-3.5 w-3.5" /> {saved ? '已保存' : '保存配置'}
@@ -297,6 +353,11 @@ export default function Home() {
       {importError && (
         <div className="border-b border-red-200 bg-red-50 px-4 py-1.5 font-mono text-xs text-red-600">
           导入失败：{importError}
+        </div>
+      )}
+      {importNote && (
+        <div className="border-b border-green-200 bg-green-50 px-4 py-1.5 font-mono text-xs text-green-700">
+          {importNote}
         </div>
       )}
 
