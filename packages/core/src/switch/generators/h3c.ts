@@ -8,10 +8,10 @@
 //  · M-LAG 用 m-lag system-mac / system-number / peer-link，聚合口为 Bridge-Aggregation
 //  · 参考模板未提供 SNMPv3 段，故本生成器不输出未经验证的 SNMP 语法
 
-import { PRESET, defaultVlansFor, TODO, mlagEnabled, privilegeOfRole } from '../presets'
+import { PRESET, defaultVlansFor, mlagEnabled, privilegeOfRole } from '../presets'
 import { vlanScopeHint } from '../best-practice'
 import { isValidVlanId } from '../../limits'
-import { CfgWriter, SEP, noteReferenceVlans, orTodo, prefixToMask, writeFooter, writeHeader } from '../writer'
+import { CfgWriter, SEP, noteReferenceVlans, ph, prefixToMask, writeFooter, writeHeader } from '../writer'
 import { composePlanes } from '../config-planes'
 import { interfaceToward, panelBasis, planBgp, planBundles, planL3Links, planOspf, planUnusedPorts, prefixToWildcard } from '../plan'
 import { planGateways } from '../gateway'
@@ -64,18 +64,18 @@ export function generateH3cDefaults(intent: SwitchIntent): string {
   w.open('interface M-Gi0/0/0')
   w.add('description Out-of-band management')
   w.add(`ip binding vpn-instance ${vrf}`)
-  w.add(`ip address ${orTodo(mgmt.ip)} ${prefixToMask(mgmt.prefix)}`)
+  w.add(`ip address ${ph(mgmt.ip, 'mgmtIp')} ${prefixToMask(mgmt.prefix, 'mgmtMask')}`)
   w.add('quit')
   w.close()
 
   w.add(SEP)
-  w.add(`ip route-static vpn-instance ${vrf} 0.0.0.0 0.0.0.0 ${orTodo(mgmt.routeNextHop ?? mgmt.gateway)}`)
+  w.add(`ip route-static vpn-instance ${vrf} 0.0.0.0 0.0.0.0 ${ph(mgmt.routeNextHop ?? mgmt.gateway, 'mgmtGateway')}`)
 
   w.add(SEP)
   w.comment('LoopBack0：路由 ID')
   w.open('interface LoopBack0')
   w.add('description RouteID')
-  w.add(`ip address ${orTodo(intent.loopback?.ip)} 32`)
+  w.add(`ip address ${ph(intent.loopback?.ip, 'loopbackIp')} 32`)
   w.add('quit')
   w.close()
 
@@ -98,7 +98,7 @@ export function generateH3cDefaults(intent: SwitchIntent): string {
   w.comment('注：参考模板把操作员也配为 network-admin，此处按最小权限收紧为 network-operator')
   for (const u of intent.aaa?.users ?? []) {
     w.open(`local-user ${u.name} class manage`)
-    w.add(`password simple ${orTodo(u.password)}`)
+    w.add(`password simple ${ph(u.password, `${u.name}Password`)}`)
     w.add('service-type ssh')
     w.add(`authorization-attribute user-role ${h3cRole(u)}`)
     w.add('quit')
@@ -121,7 +121,7 @@ export function generateH3cDefaults(intent: SwitchIntent): string {
     w.comment('Console 用户线（华三模板用 line class aux）')
     w.open('line class aux')
     w.add('authentication-mode password')
-    w.add(`set authentication password ${orTodo(intent.ssh?.consolePassword)}`)
+    w.add(`set authentication password ${ph(intent.ssh?.consolePassword, 'consolePassword')}`)
     w.add('quit')
     w.close()
 
@@ -143,17 +143,17 @@ export function generateH3cDefaults(intent: SwitchIntent): string {
   w.add('ntp-service enable')
   w.add('clock protocol ntp')
   const tz = mgmt.timezone ?? PRESET.timezone
-  const tzOffset = mgmt.timezoneOffset ?? (mgmt.timezone ? TODO : PRESET.timezoneOffset)
+  const tzOffset = mgmt.timezoneOffset ?? (mgmt.timezone ? '{timezoneOffset}' : PRESET.timezoneOffset)
   w.add(`clock timezone ${tz} add ${tzOffset}`)
   const ntpServers = mgmt.ntpServers ?? []
   if (ntpServers.length > 0) for (const s of ntpServers) w.add(`ntp-service unicast-server ${s} vpn-instance ${vrf}`)
-  else w.add(`ntp-service unicast-server ${TODO} vpn-instance ${vrf}`)
+  else w.add(`ntp-service unicast-server ${ph(undefined, 'ntpServer')} vpn-instance ${vrf}`)
 
   // ---------- SNMP ----------
   w.blank()
   w.section('SNMPv3')
   w.comment('参考模板未提供 SNMPv3 配置段，本生成器不输出未经验证的命令语法')
-  w.comment(`需按项目安全规范补齐：认证/加密口令 ${TODO}`)
+  w.comment('需按项目安全规范补齐：认证/加密口令 {snmpAuthPassword} / {snmpPrivPassword}（该厂商模板未提供语法，不生成未验证命令）')
 
   // ---------- VLAN ----------
   w.blank()
@@ -167,11 +167,21 @@ export function generateH3cDefaults(intent: SwitchIntent): string {
     w.comment(line)
   }
   // 过滤非法 VLAN id：批量规划的 VLAN ID 输入框会放过 -1 / 9999，这里生成兜底，不出「vlan -1」
-  const vlans = (intent.vlans ?? []).filter((v) => isValidVlanId(v.id)).sort((a, b) => a.id - b.id)
+  const plannedVlans = (intent.vlans ?? []).filter((v) => isValidVlanId(v.id)).sort((a, b) => a.id - b.id)
+  // 未录入清单时用最佳实践的结构默认值：来源是角色—平面归属，不是编造
+  const structural = plannedVlans.length === 0
+    ? defaultVlansFor(intent).filter((v) => isValidVlanId(v.id)).sort((a, b) => a.id - b.id)
+    : []
+  const vlans = plannedVlans.length > 0 ? plannedVlans : structural
+  if (plannedVlans.length === 0 && structural.length > 0) {
+    w.comment('本机未录入 VLAN 清单：以下按 Y云 最佳实践的结构归属生成，VLAN ID 必须按本项目 IP 规划核对')
+  }
   if (vlans.length === 0) {
-    if (defaultVlansFor(intent).length > 0) {
-      w.comment(`VLAN 清单未提供：${TODO}`)
-    }
+    w.comment('本机不终结任何 VLAN（结构推导为空），按需补一条；不需要请整段删除')
+    w.open(`vlan ${ph(undefined, 'vlanId')}`)
+    w.add(`name ${ph(undefined, 'vlanName')}`)
+    w.add('quit')
+    w.close()
   } else {
     for (const v of vlans) {
       w.open(`vlan ${v.id}`)
@@ -181,7 +191,6 @@ export function generateH3cDefaults(intent: SwitchIntent): string {
     }
   }
 
-  writeH3cGateways(w, intent)
 
   // ---------- 二层防护 ----------
   w.blank()
@@ -197,28 +206,38 @@ export function generateH3cDefaults(intent: SwitchIntent): string {
   // ---------- M-LAG ----------
   w.blank()
   w.section('M-LAG')
-  if (!mlag) {
-    w.comment('未启用 M-LAG（缺心跳参数或显式关闭），本段跳过')
+  if (intent.mlag?.enabled === false) {
+    w.comment('意图里显式关闭 M-LAG（mlag.enabled: false），本段不输出')
   } else {
     const m = intent.mlag ?? {}
-    w.comment(MLAG_VRF === vrf ? '心跳口：独立接口 + 复用管理 VRF' : '心跳口：独立接口 + 独立 VRF')
-    w.open(`interface ${orTodo(m.keepAliveInterface)}`)
+    if (!mlag) {
+      w.comment('本机未提供心跳参数，按标准骨架输出；单机运行请整段删除')
+      w.comment('启用条件：意图里给 mlag.peerKeepAliveIp 或 mlag.peerLinkPorts，或显式 mlag.enabled: true')
+    } else {
+      w.comment(MLAG_VRF === vrf ? '心跳口：独立接口 + 复用管理 VRF' : '心跳口：独立接口 + 独立 VRF')
+    }
+    w.open(`interface ${ph(m.keepAliveInterface, 'mlagKeepAliveInterface')}`)
     w.add('port link-mode route')
     w.add(`ip binding vpn-instance ${MLAG_VRF}`)
     w.add('description Mlag-KeepAlive')
-    w.add(`ip address ${orTodo(m.keepAliveIp)} ${prefixToMask(m.keepAlivePrefix ?? mgmt.prefix)}`)
+    w.add(`ip address ${ph(m.keepAliveIp, 'mgmtIp')} ${prefixToMask(m.keepAlivePrefix ?? mgmt.prefix, 'mgmtMask')}`)
     w.add('quit')
     w.close()
 
     w.add(SEP)
     w.comment('M-LAG 参数')
-    w.add(`m-lag role priority ${orTodo(m.priority)}`)
-    w.add(`m-lag system-mac ${orTodo(m.systemMac)}`)
-    w.add(`m-lag system-number ${orTodo(m.systemNumber)}`)
+    w.add(`m-lag role priority ${ph(m.priority, 'mlagPriority')}`)
+    w.add(`m-lag system-mac ${ph(m.systemMac, 'mlagSystemMac')}`)
+    w.add(`m-lag system-number ${ph(m.systemNumber, 'mlagSystemNumber')}`)
     w.add(`m-lag system-priority ${m.systemPriority ?? 10000}`)
     w.add('m-lag standalone enable')
-    w.add(`m-lag keepalive ip destination ${orTodo(m.peerKeepAliveIp)} source ${orTodo(m.keepAliveIp)} vpn-instance ${MLAG_VRF}`)
-    w.add(`m-lag mad exclude interface ${orTodo(m.keepAliveInterface)}`)
+    w.add(
+      `m-lag keepalive ip destination ${ph(m.peerKeepAliveIp, 'peerKeepAliveIp')} source ${ph(
+        m.keepAliveIp,
+        'mgmtIp',
+      )} vpn-instance ${MLAG_VRF}`,
+    )
+    w.add(`m-lag mad exclude interface ${ph(m.keepAliveInterface, 'mlagKeepAliveInterface')}`)
     w.add('m-lag restore-delay 300')
 
     w.add(SEP)
@@ -233,19 +252,18 @@ export function generateH3cDefaults(intent: SwitchIntent): string {
     w.close()
 
     const ports = m.peerLinkPorts ?? []
-    if (ports.length > 0) {
-      w.add(SEP)
-      w.comment('peer-link 物理成员口')
-      w.open(`interface range ${ports.join(' ')}`)
-      w.add(`port link-aggregation group ${m.peerLinkTrunkId ?? PRESET.peerLinkTrunkId}`)
-      w.add('quit')
-      w.close()
-    }
+    w.add(SEP)
+    w.comment('peer-link 物理成员口（逐口加入聚合组）')
+    w.open(`interface range ${ports.length > 0 ? ports.join(' ') : ph(undefined, 'peerLinkPorts')}`)
+    w.add(`port link-aggregation group ${m.peerLinkTrunkId ?? PRESET.peerLinkTrunkId}`)
+    w.add('quit')
+    w.close()
   }
 
   writeH3cPorts(w, intent)
-  writeH3cUnusedPorts(w, intent)
   writeH3cRouting(w, intent)
+  writeH3cGateways(w, intent)
+  writeH3cUnusedPorts(w, intent)
 
   w.blank()
   w.add('return')
@@ -261,10 +279,12 @@ export function generateH3cDefaults(intent: SwitchIntent): string {
 function writeH3cPorts(w: CfgWriter, intent: SwitchIntent): void {
   const bundles = planBundles(intent)
   const links = planL3Links(intent)
-  if (bundles.length === 0 && links.length === 0) return
 
   w.blank()
   w.section('端口平面')
+  if (bundles.length === 0 && links.length === 0) {
+    w.comment('本机未提供端口规划，按标准骨架输出；不需要请整段删除')
+  }
 
   for (const [bi, b] of bundles.entries()) {
     if (bi > 0) w.add(SEP)
@@ -279,7 +299,7 @@ function writeH3cPorts(w: CfgWriter, intent: SwitchIntent): void {
       w.add('quit')
       w.close()
     } else {
-      w.comment(`聚合口 ${b.trunkId} 的物理成员口未提供：${TODO}`)
+      w.comment(`聚合口 ${b.trunkId} 的物理成员口未提供：{memberPorts}（逐口加入 link-aggregation group）`)
     }
 
     w.open(`interface Bridge-Aggregation ${b.trunkId}`)
@@ -287,10 +307,10 @@ function writeH3cPorts(w: CfgWriter, intent: SwitchIntent): void {
     w.add('link-aggregation mode dynamic')
     if (b.mode === 'access') {
       w.add('port link-type access')
-      w.add(`port access vlan ${b.pvid !== undefined ? b.pvid : TODO}`)
+      w.add(`port access vlan ${b.pvid !== undefined ? b.pvid : ph(undefined, 'pvid')}`)
     } else {
       w.add('port link-type trunk')
-      w.add(`port trunk permit vlan ${b.allowVlans.length > 0 ? b.allowVlans.join(' ') : TODO}`)
+      w.add(`port trunk permit vlan ${b.allowVlans.length > 0 ? b.allowVlans.join(' ') : ph(undefined, 'allowVlans')}`)
       w.add('undo port trunk permit vlan 1')
       if (b.pvid !== undefined) w.add(`port trunk pvid vlan ${b.pvid}`)
     }
@@ -305,7 +325,31 @@ function writeH3cPorts(w: CfgWriter, intent: SwitchIntent): void {
     w.open(`interface ${l.interface}`)
     w.add('port link-mode route')
     if (l.peerHostname) w.add(`description To_${l.peerHostname}`)
-    w.add(`ip address ${l.ip} ${prefixToMask(l.prefix)}`)
+    w.add(`ip address ${l.ip} ${prefixToMask(l.prefix, 'l3Mask')}`)
+    w.add('quit')
+    w.close()
+  }
+
+  // 骨架：没有规划时给一条聚合口 + 一条三层互联口，端口名留占位
+  if (bundles.length === 0) {
+    w.comment('聚合口骨架：服务器/裸金属接入按规划逐口填；成员口另开 interface range 加入聚合组')
+    w.comment(`成员口：interface range ${'{memberPorts}'} → port link-aggregation group ${'{trunkId}'}（M-LAG 双归用 port m-lag group）`)
+    w.open(`interface Bridge-Aggregation ${ph(undefined, 'trunkId')}`)
+    w.add(`description ${ph(undefined, 'bundleDescription')}`)
+    w.add('link-aggregation mode dynamic')
+    w.add('port link-type trunk')
+    w.add(`port trunk permit vlan ${ph(undefined, 'allowVlans')}`)
+    w.add('undo port trunk permit vlan 1')
+    w.add('quit')
+    w.close()
+  }
+  if (links.length === 0) {
+    if (bundles.length === 0) w.add(SEP)
+    w.comment('三层互联口骨架：上行按规划逐口填（port link-mode route 后配地址）')
+    w.open(`interface ${ph(undefined, 'l3Interface')}`)
+    w.add('port link-mode route')
+    w.add(`description To_${ph(undefined, 'peerHostname')}`)
+    w.add(`ip address ${ph(undefined, 'l3Ip')} ${ph(undefined, 'l3Mask')}`)
     w.add('quit')
     w.close()
   }
@@ -315,96 +359,115 @@ function writeH3cPorts(w: CfgWriter, intent: SwitchIntent): void {
 function writeH3cRouting(w: CfgWriter, intent: SwitchIntent): void {
   const ospf = planOspf(intent)
   const bgp = planBgp(intent)
-  if (!ospf.enabled && !bgp.enabled) return
 
   w.blank()
   w.section('路由平面')
   w.comment('模型：M-LAG 横连跑 OSPF 传 loopback 路由，再经 loopback 建 iBGP；上行用直连口建 eBGP')
-
-  if (ospf.enabled) {
-    w.comment('OSPF 互联 VLAN：M-LAG peer-link 上跑 p2p（项目级参数）')
-    if (isValidVlanId(ospf.interlinkVlan)) {
-      w.open(`vlan ${ospf.interlinkVlan}`)
-      w.add('name Ospf-Link')
-      w.add('quit')
-      w.close()
-
-      w.open(`interface vlan ${ospf.interlinkVlan}`)
-      w.add('description OSPF-Link')
-      w.add(`ip address ${orTodo(ospf.interlinkIp)} ${prefixToMask(ospf.interlinkPrefix)}`)
-      w.add('ospf network-type p2p')
-      w.add('quit')
-      w.close()
-    } else {
-      w.comment(`OSPF 互联 VLAN 未提供或越界：vlan ${TODO}（项目级参数，禁止猜）`)
-    }
-
-    w.add(SEP)
-    w.open(`ospf ${ospf.processId} router-id ${orTodo(ospf.routerId)}`)
-    w.add('non-stop-routing')
-    w.add('silent-interface all')
-    w.add(`undo silent-interface vlan ${isValidVlanId(ospf.interlinkVlan) ? ospf.interlinkVlan : TODO}`)
-    w.add('spf-schedule-interval 10')
-    w.add('bandwidth-reference 100000')
-    w.enter(`area ${ospf.area}`)
-    for (const n of ospf.networks) w.add(`network ${n.ip} ${prefixToWildcard(n.prefix) ?? TODO}`)
-    w.leave('quit')
-    w.add('quit')
-    w.close()
+  if (!ospf.enabled && !bgp.enabled) {
+    w.comment('本机未规划动态路由，按标准骨架输出；不需要请整段删除')
   }
 
-  if (bgp.enabled) {
-    if (ospf.enabled) w.add(SEP)
-    w.comment('BGP：横向 iBGP 经 loopback（同一 AS），上行 eBGP 走直连口')
-    w.open(`bgp ${orTodo(bgp.as)}`)
-    w.add(`router-id ${orTodo(bgp.routerId)}`)
+  w.comment('OSPF 互联 VLAN：M-LAG peer-link 上跑 p2p（项目级参数）')
+  const interlinkVlan = isValidVlanId(ospf.interlinkVlan) ? ospf.interlinkVlan : ph(undefined, 'interlinkVlan')
+  w.open(`vlan ${interlinkVlan}`)
+  w.add('name Ospf-Link')
+  w.add('quit')
+  w.close()
 
-    if (bgp.ibgp.length > 0) {
-      w.add('group PEER-IBGP internal')
-      w.add('peer PEER-IBGP connect-interface LoopBack0')
-      for (const p of bgp.ibgp) {
-        if (p.as !== undefined) w.add(`peer ${p.address} as-number ${p.as}`)
-        w.add(`peer ${p.address} group PEER-IBGP`)
-      }
-    }
-    if (bgp.ebgp.length > 0) {
-      w.add('group PEER-EBGP external')
-      for (const p of bgp.ebgp) {
-        if (p.as !== undefined) w.add(`peer ${p.address} as-number ${p.as}`)
-        w.add(`peer ${p.address} group PEER-EBGP`)
-        w.add(`peer ${p.address} connect-interface ${p.updateSource ?? interfaceToward(intent, p.address) ?? TODO}`)
-      }
-    }
+  w.open(`interface vlan ${interlinkVlan}`)
+  w.add('description OSPF-Link')
+  w.add(`ip address ${ph(ospf.interlinkIp, 'interlinkIp')} ${prefixToMask(ospf.interlinkPrefix, 'interlinkMask')}`)
+  w.add('ospf network-type p2p')
+  w.add('quit')
+  w.close()
 
-    w.enter('address-family ipv4 unicast')
-    if (bgp.ibgp.length > 0) {
-      w.add('peer PEER-IBGP enable')
-      w.add('peer PEER-IBGP next-hop-local')
-      if (bgp.ibgp.some((p) => p.defaultRouteAdvertise)) w.add('peer PEER-IBGP default-route-advertise')
-    }
-    if (bgp.ebgp.length > 0) {
-      w.add('peer PEER-EBGP enable')
-      if (bgp.ebgp.some((p) => p.defaultRouteAdvertise)) w.add('peer PEER-EBGP default-route-advertise')
-    }
-    for (const p of [...bgp.ibgp, ...bgp.ebgp]) w.add(`peer ${p.address} enable`)
-    for (const n of bgp.networks) w.add(`network ${n.ip} ${prefixToMask(n.prefix)}`)
-    w.leave('quit')
-    w.add('quit')
-    w.close()
+  w.add(SEP)
+  w.open(`ospf ${ospf.processId} router-id ${ph(ospf.routerId, 'loopbackIp')}`)
+  w.add('non-stop-routing')
+  w.add('silent-interface all')
+  w.add(`undo silent-interface vlan ${interlinkVlan}`)
+  w.add('spf-schedule-interval 10')
+  w.add('bandwidth-reference 100000')
+  w.enter(`area ${ospf.area}`)
+  if (ospf.networks.length === 0) {
+    w.add(`network ${ph(undefined, 'ospfNetwork')} ${ph(undefined, 'ospfWildcard')}`)
+  } else {
+    for (const n of ospf.networks) w.add(`network ${n.ip} ${prefixToWildcard(n.prefix) ?? ph(undefined, 'ospfWildcard')}`)
   }
+  w.leave('quit')
+  w.add('quit')
+  w.close()
+
+  w.add(SEP)
+  w.comment('BGP：横向 iBGP 经 loopback（同一 AS），上行 eBGP 走直连口')
+  w.open(`bgp ${ph(bgp.as, 'bgpAs')}`)
+  w.add(`router-id ${ph(bgp.routerId, 'loopbackIp')}`)
+
+  if (bgp.ibgp.length > 0) {
+    w.add('group PEER-IBGP internal')
+    w.add('peer PEER-IBGP connect-interface LoopBack0')
+    for (const p of bgp.ibgp) {
+      if (p.as !== undefined) w.add(`peer ${p.address} as-number ${p.as}`)
+      w.add(`peer ${p.address} group PEER-IBGP`)
+    }
+  }
+  if (bgp.ebgp.length > 0) {
+    w.add('group PEER-EBGP external')
+    for (const p of bgp.ebgp) {
+      if (p.as !== undefined) w.add(`peer ${p.address} as-number ${p.as}`)
+      w.add(`peer ${p.address} group PEER-EBGP`)
+      w.add(`peer ${p.address} connect-interface ${p.updateSource ?? interfaceToward(intent, p.address) ?? ph(undefined, 'bgpUpdateSource')}`)
+    }
+  }
+  const noPeers = bgp.ibgp.length === 0 && bgp.ebgp.length === 0
+  if (noPeers) {
+    w.comment('骨架：横向 iBGP 组（上行 eBGP 换成 group PEER-EBGP external + connect-interface <直连口>）')
+    w.add('group PEER-IBGP internal')
+    w.add('peer PEER-IBGP connect-interface LoopBack0')
+    w.add(`peer ${ph(undefined, 'bgpPeerIp')} as-number ${ph(undefined, 'bgpPeerAs')}`)
+  }
+
+  w.enter('address-family ipv4 unicast')
+  if (bgp.ibgp.length > 0) {
+    w.add('peer PEER-IBGP enable')
+    w.add('peer PEER-IBGP next-hop-local')
+    if (bgp.ibgp.some((p) => p.defaultRouteAdvertise)) w.add('peer PEER-IBGP default-route-advertise')
+  }
+  if (bgp.ebgp.length > 0) {
+    w.add('peer PEER-EBGP enable')
+    if (bgp.ebgp.some((p) => p.defaultRouteAdvertise)) w.add('peer PEER-EBGP default-route-advertise')
+  }
+  if (noPeers) {
+    w.add('peer PEER-IBGP enable')
+    w.add(`peer ${ph(undefined, 'bgpPeerIp')} group PEER-IBGP`)
+    w.add(`peer ${ph(undefined, 'bgpPeerIp')} enable`)
+  }
+  for (const p of [...bgp.ibgp, ...bgp.ebgp]) w.add(`peer ${p.address} enable`)
+  for (const n of bgp.networks) w.add(`network ${n.ip} ${prefixToMask(n.prefix)}`)
+  w.leave('quit')
+  w.add('quit')
+  w.close()
 }
 
 
 function writeH3cGateways(w: CfgWriter, intent: SwitchIntent): void {
   const gateways = planGateways(intent)
-  if (gateways.length === 0) return
   w.blank()
   w.section('VLAN-IF 业务网关')
+  if (gateways.length === 0) {
+    w.comment('本机未提供需要终结网关的 VLAN，按标准骨架输出；不需要请整段删除')
+    w.open(`interface vlan ${ph(undefined, 'gatewayVlanId')}`)
+    w.add(`description ${ph(undefined, 'gatewayName')}`)
+    w.add(`ip address ${ph(undefined, 'gatewayIp')} ${ph(undefined, 'gatewayMask')}`)
+    w.add('quit')
+    w.close()
+    return
+  }
   for (const gateway of gateways) {
     w.open(`interface vlan ${gateway.id}`)
     w.add(`description ${gateway.name}`)
     if (gateway.mtu) w.add(`mtu ${gateway.mtu}`)
-    w.add(`ip address ${orTodo(gateway.ip)} ${prefixToMask(gateway.prefix)}`)
+    w.add(`ip address ${ph(gateway.ip, 'gatewayIp')} ${prefixToMask(gateway.prefix, 'gatewayMask')}`)
     if (gateway.vrrpVirtualIp) {
       w.add(`vrrp vrid ${gateway.vrrpVrid} virtual-ip ${gateway.vrrpVirtualIp}`)
       if (gateway.vrrpPriority !== undefined) w.add(`vrrp vrid ${gateway.vrrpVrid} priority ${gateway.vrrpPriority}`)
@@ -421,9 +484,21 @@ function writeH3cGateways(w: CfgWriter, intent: SwitchIntent): void {
 
 function writeH3cUnusedPorts(w: CfgWriter, intent: SwitchIntent): void {
   const ports = planUnusedPorts(intent)
-  if (ports.length === 0) return
   w.blank()
   w.section('未使用端口（默认 shutdown）')
+  if (intent.ports?.shutdownUnused === false) {
+    w.comment('意图里显式关闭未使用端口自动 shutdown（ports.shutdownUnused: false），本段不输出')
+    return
+  }
+  if (ports.length === 0) {
+    w.comment('型号面板未收录、也未给显式端口清单，按骨架输出一条示例；实际按面板逐口复制')
+    w.open(`interface ${ph(undefined, 'unusedPort')}`)
+    w.add('description Unused-Shutdown')
+    w.add('shutdown')
+    w.add('quit')
+    w.close()
+    return
+  }
   const basis = panelBasis(intent)
   if (basis) w.comment(basis)
   for (const port of ports) {

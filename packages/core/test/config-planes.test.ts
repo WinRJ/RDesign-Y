@@ -17,11 +17,13 @@ import { fileURLToPath } from 'node:url'
 import {
   CONFIG_PLANES,
   composePlanes,
+  planeLabel,
   planeOfSectionTitle,
   sectionTitleOf,
 } from '../src/switch/config-planes'
 import { CONFIG_PLANE_IDS, type SwitchIntent } from '../src/switch/types'
 import { collectMissing, createDefaultIntent, defaultVlansFor } from '../src/switch/presets'
+import { collectSkeletonGaps } from '../src/switch/skeleton-gaps'
 import { generateSwitchDefaults, parseSwitchIntent } from '../src/switch/index'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -84,29 +86,20 @@ test('生成器里出现的每个 section 标题都已登记到平面目录', ()
   }
 })
 
-section('组合规则（按已录数据推断）')
+section('组合规则（默认全平面）')
 
-test('未成对、未规划路由、无网关 VLAN 时对应三段不输出', () => {
+test('默认全平面：11 个平面全部纳入，没有被裁掉的段', () => {
+  // 骨架形态的判据：配置是交付底稿，缺参数的段写占位符等人填，
+  // 而不是整段消失——消失时分不清“本机不需要”与“生成器没做”。
   const comp = composePlanes(minimal())
-  assert.ok(!comp.included.includes('mlag'), 'M-LAG 未成对却被纳入')
-  assert.ok(!comp.included.includes('routing'), '未规划路由却被纳入')
-  assert.ok(!comp.included.includes('gateway'), '无网关 VLAN 却被纳入')
-  // 被裁掉的段必须给出原因，否则读者只能猜
-  for (const id of ['mlag', 'routing', 'gateway'] as const) {
-    const skip = comp.skipped.find((s) => s.id === id)
-    assert.ok(skip && skip.reason.length > 0, `${id} 被裁掉但没写原因`)
-  }
+  assert.strictEqual(comp.mode, 'full')
+  assert.deepStrictEqual(comp.included, [...CONFIG_PLANE_IDS], '默认应输出全部平面')
+  assert.deepStrictEqual(comp.skipped, [], '默认形态不应有 skipped')
 })
 
-test('启用路由后路由平面被纳入', () => {
-  const comp = composePlanes(minimal({ routing: { ospf: { enabled: true } } }))
-  assert.ok(comp.included.includes('routing'))
-})
-
-test('显式启用 M-LAG 后该平面被纳入，并因 V-STP 桥 MAC 依赖二层防护而保持二层防护', () => {
-  const comp = composePlanes(minimal({ mlag: { enabled: true, peerLinkPorts: ['10GE1/0/1'] } }))
-  assert.ok(comp.included.includes('mlag'))
-  assert.ok(comp.included.includes('l2guard'), 'M-LAG 依赖二层防护（V-STP 桥 MAC 在该段）')
+test('给了路由、M-LAG、网关数据也不改变平面集合（全平面恒真）', () => {
+  const rich = composePlanes(minimal({ mlag: { enabled: true, peerLinkPorts: ['10GE1/0/1'] }, routing: { ospf: { enabled: true } } }))
+  assert.deepStrictEqual(rich.included, [...CONFIG_PLANE_IDS])
 })
 
 section('显式 planes（自由组合）')
@@ -136,12 +129,20 @@ test('显式排除的段进“不含”，与数据推断的排除区分开', ()
 
 section('输出行为')
 
-test('被裁掉的段落整段不出现，头部写明原因', () => {
-  const text = generateSwitchDefaults(minimal())
-  const titles = sectionTitles(text)
-  assert.ok(!titles.includes('M-LAG'), '未成对的设备不应出现 M-LAG 段（连空壳都不要）')
-  assert.ok(!titles.includes('路由平面'), '未规划路由不应出现路由段')
-  assert.match(headerLine(text, '不含'), /M-LAG/, '不含清单必须点名 M-LAG 及原因')
+test('显式裁剪的段落整段不出现，头部写明原因', () => {
+  // 裁剪只在意图显式给了 planes 时发生：默认全平面，全平面下每段都在
+  const defaultText = generateSwitchDefaults(minimal())
+  const defaultTitles = sectionTitles(defaultText)
+  for (const title of ['M-LAG', '路由平面', 'VLAN-IF 业务网关', '未使用端口（默认 shutdown）']) {
+    assert.ok(defaultTitles.includes(title), `默认形态下缺「${title}」段：骨架没落地`)
+  }
+
+  const cut = generateSwitchDefaults(minimal({ planes: ['mgmt', 'vlan', 'l2guard'] }))
+  const titles = sectionTitles(cut)
+  assert.ok(!titles.includes('M-LAG'), '显式排除后不应出现 M-LAG 段')
+  assert.ok(!titles.includes('路由平面'), '显式排除后不应出现路由段')
+  assert.match(headerLine(cut, '不含'), /M-LAG/, '不含清单必须点名 M-LAG 及原因')
+  assert.match(cut, /形态：按意图 planes 裁剪/, '裁剪形态要在文件头写明，不能与全平面骨架混同')
 })
 
 test('头部“覆盖”与实际段落一致：写了就一定有，没写就一定没有', () => {
@@ -151,26 +152,32 @@ test('头部“覆盖”与实际段落一致：写了就一定有，没写就�
     assert.ok(scope, `${vendor} 缺“覆盖”行`)
     const titles = sectionTitles(text).map((t) => planeOfSectionTitle(t)!)
     for (const id of titles) {
-      const label = sectionTitleOf(id, vendor)
-      // 覆盖行用的是短名，包含判断按“短名去掉括号补充说明”的形态做
-      const short = label.replace(/（.*?）/g, '')
-      assert.ok(scope.includes(short), `${vendor} 正文有「${label}」但覆盖行没写`)
+      // 覆盖行用的是 planeLabel 的短名（“VLAN-IF 网关”），正文标题是 sectionTitleOf
+      // 的长名（“VLAN-IF 业务网关”），两者本来就不同，比较必须按覆盖行的口径来
+      const label = planeLabel(id, vendor)
+      assert.ok(scope.includes(label), `${vendor} 正文有「${sectionTitleOf(id, vendor)}」但覆盖行没写「${label}」`)
     }
     // 反向：覆盖里写的每一段，正文都得真的存在
     const listed = scope.replace(/^# 覆盖：/, '').split(' / ')
     for (const item of listed) {
-      const short = item.replace(/（.*?）/g, '')
-      const hit = titles.some((id) => sectionTitleOf(id, vendor).replace(/（.*?）/g, '') === short)
+      const hit = titles.some((id) => planeLabel(id, vendor) === item)
       assert.ok(hit, `${vendor} 覆盖行写了「${item}」但正文没有该段`)
     }
   }
 })
 
-test('h3c / zte 不再输出 SNMPv3 空壳段落，且原因写在不含里', () => {
+test('h3c / zte 的 SNMPv3 段只有说明、不含未经验证的命令', () => {
+  // 骨架形态要求每个平面都出现，但这两家参考模板没有 SNMPv3 语法，
+  // 不能为了“把段填满”就编一条没在设备上打过的命令
   for (const vendor of ['h3c', 'zte'] as const) {
     const text = generateSwitchDefaults(minimal({ vendor }))
-    assert.ok(!sectionTitles(text).includes('SNMPv3'), `${vendor} 不应有 SNMPv3 空壳段落`)
-    assert.match(headerLine(text, '不含'), /SNMPv3.*模板未提供/, `${vendor} 的不含行应说明 SNMPv3 缺失原因`)
+    const start = text.indexOf('# ---- SNMPv3 ----')
+    assert.ok(start >= 0, `${vendor} 缺 SNMPv3 段`)
+    const nextSection = text.indexOf('# ---- ', start + 10)
+    const body = text.slice(start, nextSection < 0 ? undefined : nextSection)
+    const cmds = body.split('\n').filter((l) => l.trim() && !l.trim().startsWith('#'))
+    assert.deepStrictEqual(cmds, [], `${vendor} 的 SNMPv3 段出现了未验证命令：${cmds.join(' / ')}`)
+    assert.match(body, /模板未提供|未经验证/, `${vendor} 的 SNMPv3 段应说明为什么不生成命令`)
   }
 })
 
@@ -178,19 +185,25 @@ test('裁剪不影响文件尾：待补充清单必须在（否则是“看起�
   for (const vendor of VENDORS) {
     const text = generateSwitchDefaults(minimal({ vendor, model: 'CE6866' }))
     const missing = collectMissing(minimal({ vendor, model: 'CE6866' }))
-    assert.ok(text.includes('待补充清单'), `${vendor} 文件尾的待补充清单被吞了`)
+    assert.ok(text.includes('待补充（必备）'), `${vendor} 文件尾的待补充清单被吞了`)
+    const footer = text.slice(text.indexOf('待补充（必备）'))
     for (const item of missing) {
-      assert.ok(text.slice(text.indexOf('待补充清单')).includes(item.field), `${vendor} 清单缺少 ${item.field}`)
+      assert.ok(footer.includes(item.field), `${vendor} 清单缺少 ${item.field}`)
     }
   }
 })
 
-test('路由平面被裁掉时不要求 loopback 地址（否则清单与正文矛盾）', () => {
+test('未规划路由时 loopback 只算骨架可选，不进必备清单', () => {
+  // 全平面下路由段总会输出，但“本机不跑路由”时 loopback 不是刷入前必须补的项；
+  // 混进必备清单会把真正缺的管理地址淹掉
   const noRouting = minimal()
-  assert.ok(!composePlanes(noRouting).included.includes('routing'))
   assert.ok(
     !collectMissing(noRouting).some((m) => m.field === 'loopback.ip'),
-    '没有路由平面却点名要 loopback：清单与正文自相矛盾',
+    '没有规划路由却把 loopback 列进必备清单：清单与正文口径不一致',
+  )
+  assert.ok(
+    collectSkeletonGaps(noRouting).some((m) => m.field === 'loopback.ip'),
+    '骨架里有 loopback 占位，就必须在“骨架可选”里点名',
   )
   const withRouting = minimal({ routing: { ospf: { enabled: true } } })
   assert.ok(

@@ -327,9 +327,9 @@ export default function SwitchBatchPanel({ projectName }: { projectName: string 
         <ConfigSections
           nav="top"
           text={current?.config ?? ''}
-          emptyHint={'# 填写左侧规划后点击“校验并生成配置”\n# 有错误时不会生成正式配置；待补充项会在文件末尾集中列出。'}
+          emptyHint={'# 填写左侧规划后点击“校验并生成配置”\n# 有错误时不会生成正式配置；缺的参数写 {字段名} 占位，文件末尾按必备/骨架可选两节列出。'}
         />
-        {current && <p className="text-muted-foreground font-mono text-[11px]">{current.hostname} · 待补充 {current.missing.length} 项；未使用端口已按要求显式 shutdown。</p>}
+        {current && <p className="text-muted-foreground font-mono text-[11px]">{current.hostname} · 必备待补 {current.missing.length} 项；未使用端口已按要求显式 shutdown。</p>}
       </div>
     </div>
   )

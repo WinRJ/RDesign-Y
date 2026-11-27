@@ -7,7 +7,7 @@
 
 import assert from 'node:assert'
 import { has, lacks, section, summary, test } from './harness'
-import { collectMissing, createDefaultIntent, TODO } from '../src/switch/presets'
+import { collectMissing, createDefaultIntent } from '../src/switch/presets'
 import {
   generateSwitchDefaults,
   getSwitchGenerator,
@@ -181,12 +181,12 @@ test('参考模板的示例口令一个都不出现', () => {
   }
 })
 
-test('缺参数时输出 <待补充> 与清单，不出现编造掩码', () => {
+test('缺参数时输出 {字段名} 占位与清单，不出现编造掩码', () => {
   for (const v of registeredSwitchVendors()) {
     const bare = createDefaultIntent({ hostname: 'x', vendor: v, role: 'ASW', structure: 'triple-fused' })
     const text = generateSwitchDefaults(bare)
-    has(text, TODO)
-    has(text, '待补充清单')
+    has(text, '{mgmtIp}')
+    has(text, '待补充（必备）')
     lacks(text, '255.255.255.0')
   }
 })
@@ -230,7 +230,7 @@ test('优先级必须显式提供（禁止两台默认同值）', () => {
         mlag: { enabled: true, keepAliveIp: '10.0.0.1', peerKeepAliveIp: '10.0.0.2', peerLinkPorts: ['P1'] },
       }),
     )
-    assert.ok(/priority[^\n]*<待补充>/.test(t), `${v} 未把优先级标为待补充`)
+    assert.ok(/priority[^\n]*\{mlagPriority\}/.test(t), `${v} 未把优先级标为占位符`)
   }
 })
 
@@ -242,7 +242,7 @@ test('意图模板可直接解析并生成配置', () => {
   assert.ok(intent, '模板解析失败')
   const text = generateSwitchDefaults(intent!)
   has(text, 'sysname dc-ASW-1.1')
-  has(text, TODO)
+  has(text, '{mgmtIp}')
 })
 
 test('非法意图给出可定位的错误', () => {

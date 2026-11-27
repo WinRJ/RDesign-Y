@@ -3,9 +3,17 @@
 // 约定：
 //  · 注释一律独占一行，行内不写注释（华为/H3C/锐捷等设备粘贴时行内注释会报错）
 //  · 分节用 “# ---- 标题 ----” 包裹，便于人工定位与后续 diff
-//  · 未提供参数输出 <待补充>，文件末尾统一列清单，避免“看着像配好了”
+//  · 未提供参数输出 `{字段名}`（如 `{mgmtIp}`），文件末尾逐项列清单
+//
+// 为什么配置用 `{字段名}` 而 LLD 表格仍用 `<待补充>`：
+//  配置是要填完刷进设备的底稿，占位符必须能一一对应到意图字段、能全文搜到、能成批替换；
+//  LLD 是给人看的交付表，`<待补充>` 是被甲方模板接受的写法，改花括号反而破坏版式。
+//  两套形态各服务一个消费方，不做统一。
 
-import { TODO, collectMissing, usesBestPracticeVlans } from './presets'
+import { collectMissing, usesBestPracticeVlans } from './presets'
+import { collectSkeletonGaps } from './skeleton-gaps'
+import type { MissingItem } from './types'
+import type { PlaceholderKey } from './placeholder'
 import {
   ROLE_LABEL,
   STRUCTURE_LABEL,
@@ -164,7 +172,7 @@ export function writeHeader(w: CfgWriter, intent: SwitchIntent, opts: HeaderOpti
   const missing = collectMissing(intent)
   const comp = w.composition
   w.add('# ================================================================')
-  w.add(`# 设备：${intent.hostname}（型号：${intent.model ?? TODO}）`)
+  w.add(`# 设备：${intent.hostname}（型号：${intent.model ?? '{model}'}）`)
   w.add(`# 厂商：${VENDOR_LABEL[intent.vendor]}　角色：${intent.role} ${ROLE_LABEL[intent.role]}`)
   w.add(`# 网络结构：${STRUCTURE_LABEL[intent.structure]}`)
   w.add(`# 生成：RDesign ${timestamp()}`)
@@ -198,24 +206,41 @@ export function writeHeader(w: CfgWriter, intent: SwitchIntent, opts: HeaderOpti
   }
 
   for (const note of comp?.notes ?? []) w.add(`# 装配说明：${note}`)
+  const form =
+    comp?.mode === 'explicit'
+      ? '# 形态：按意图 planes 裁剪　未提供参数写作 {字段名}（如 {mgmtIp}），全文检索 “{” 可定位'
+      : '# 形态：全平面骨架　未提供参数写作 {字段名}（如 {mgmtIp}），全文检索 “{” 可定位；本机用不到的段整段删除'
+  w.add(form)
   if (missing.length > 0) {
-    w.add(`# 待补充：${missing.length} 项（见文件末尾清单）；未提供参数一律标注 ${TODO}，未填充任何臆测默认值`)
+    w.add(`# 待补充：${missing.length} 项（见文件末尾清单）；未提供参数一律留占位符，未填充任何臆测默认值`)
   }
   w.add('# ================================================================')
 }
 
-/** 统一文件尾：待补充清单 */
+/** 统一文件尾：待补充清单（必备 / 骨架可选两节） */
 export function writeFooter(w: CfgWriter, intent: SwitchIntent): void {
   const missing = collectMissing(intent)
-  if (missing.length > 0) {
-    w.blank()
-    w.add('# ================================================================')
-    w.comment(`待补充清单（生成时未提供，严禁臆测；刷入前必须补齐，全文检索 ${TODO} 可逐项定位）`)
-    missing.forEach((m, i) => {
-      w.comment(`${String(i + 1).padStart(2, ' ')}. ${m.field} — ${m.hint}`)
-    })
-    w.add('# ================================================================')
+  const optional = collectSkeletonGaps(intent)
+  if (missing.length === 0 && optional.length === 0) return
+
+  const line = (m: MissingItem, i: number): string => {
+    const names = m.placeholder === undefined ? [] : Array.isArray(m.placeholder) ? m.placeholder : [m.placeholder]
+    const at = names.length > 0 ? names.map((n) => `{${n}}`).join(' / ') : m.field
+    return `${String(i + 1).padStart(2, ' ')}. ${at} — ${m.hint}（意图字段 ${m.field}）`
   }
+
+  w.blank()
+  w.add('# ================================================================')
+  if (missing.length > 0) {
+    w.comment('待补充（必备）：未提供即无法刷入，按占位符回填后删除本清单')
+    missing.forEach((m, i) => w.comment(line(m, i)))
+  }
+  if (optional.length > 0) {
+    if (missing.length > 0) w.comment('')
+    w.comment('骨架可选：仅在保留对应平面时才需要填，删掉那一段就不用填')
+    optional.forEach((m, i) => w.comment(line(m, i)))
+  }
+  w.add('# ================================================================')
 }
 
 /**
@@ -229,27 +254,33 @@ export function noteReferenceVlans(w: CfgWriter, intent: SwitchIntent): void {
   }
 }
 
-/** 把 undefined / 空串统一成 <待补充> */
-export function orTodo(v: string | number | undefined | null): string {
-  if (v === undefined || v === null || v === '') return TODO
+/** 把 undefined / 空串统一成 `{字段名}` 占位符 */
+export function ph(
+  v: string | number | undefined | null,
+  field: PlaceholderKey | `${string}Password`,
+): string {
+  if (v === undefined || v === null || v === '') return `{${field}}`
   return String(v)
 }
 
 /**
  * 时区偏移（'08:00:00' → '8'）。迈普/锐捷/中兴模板用整小时数字写法；
- * 无法从给定值推出时返回 <待补充>，不假设东八区。
+ * 无法从给定值推出时返回占位符，不假设东八区。
  */
-export function hourOffset(offset: string | undefined): string {
-  if (!offset || !/^\d{1,2}:\d{2}(:\d{2})?$/.test(offset)) return TODO
+export function hourOffset(offset: string | undefined, field: PlaceholderKey = 'timezoneOffset'): string {
+  if (!offset || !/^\d{1,2}:\d{2}(:\d{2})?$/.test(offset)) return `{${field}}`
   return String(parseInt(offset.slice(0, 2), 10))
 }
 
 /**
  * 前缀长度 → 点分掩码（24 → 255.255.255.0）。
  * H3C/迈普/锐捷模板用点分掩码，华为用前缀长度；这是格式换算，不引入任何取值假设。
+ *
+ * 缺值时占位符按「掩码位」命名（`{prefixMask}`），不能沿用 `{xxxPrefix}`：
+ * 该位置要的是 255.255.255.0，照抄前缀数字会配出非法掩码。
  */
-export function prefixToMask(prefix: number | undefined): string {
-  if (prefix === undefined || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) return TODO
+export function prefixToMask(prefix: number | undefined, field: PlaceholderKey = 'prefixMask'): string {
+  if (prefix === undefined || !Number.isInteger(prefix) || prefix < 0 || prefix > 32) return `{${field}}`
   const bits = prefix === 0 ? 0 : 0xffffffff << (32 - prefix)
   return [24, 16, 8, 0].map((shift) => (bits >>> shift) & 0xff).join('.')
 }

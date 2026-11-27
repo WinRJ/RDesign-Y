@@ -41,7 +41,7 @@ test('整机默认配置：各段拼回与原文逐字一致', () => {
 test('带待补充清单的配置：拼回同样逐字一致', () => {
   const intent = createDefaultIntent({ hostname: 'dc-ASW-1.1', vendor: 'huawei', role: 'ASW', structure: 'triple-fused' })
   const text = generateSwitchDefaults(intent)
-  assert.ok(text.includes('待补充清单'), '夹具应含待补充清单，否则这条断言测不到文末切分')
+  assert.ok(text.includes('待补充（必备）'), '夹具应含待补充清单，否则这条断言测不到文末切分')
   assert.strictEqual(joinBack(text), text)
 })
 
@@ -118,12 +118,30 @@ test('段头尾部无空格的写法也认（链路模板的「管理地址（�
 section('导航目录：平面全集常显')
 
 test('目录列出全部平面，不管这份配置里有没有生成', () => {
-  const outline = buildConfigOutline(splitConfigSections(golden))
+  // 全平面骨架下 golden 每段都有，置灰分支要另造一份裁剪过的配置才测得到
+  const cut = generateSwitchDefaults(
+    createDefaultIntent({
+      hostname: 'dc-ASW-1.1',
+      vendor: 'huawei',
+      role: 'ASW',
+      structure: 'triple-fused',
+      planes: ['mgmt', 'vlan'],
+    }),
+  )
+  const outline = buildConfigOutline(splitConfigSections(cut))
   const ids = outline.filter((e) => e.plane).map((e) => e.plane)
-  // golden 覆盖不到所有平面，但导航必须能回答「跳过了哪几段」
+  // 裁剪后仍要列出全部平面：导航必须能回答「这份配置少了哪几段」
   for (const meta of CONFIG_PLANES) assert.ok(ids.includes(meta.id), `目录缺少 ${meta.id}`)
   const absent = outline.filter((e) => e.plane && !e.present)
-  assert.ok(absent.length > 0, '夹具应存在未生成的平面，否则测不到置灰分支')
+  assert.ok(absent.length > 0, '裁剪后的配置应存在未生成的平面，否则测不到置灰分支')
+
+  // 反过来：全平面骨架一项都不该置灰，否则“每段都有”这个承诺是假的
+  const full = buildConfigOutline(splitConfigSections(golden))
+  assert.strictEqual(
+    full.filter((e) => e.plane && !e.present).length,
+    0,
+    '全平面骨架不应有置灰项',
+  )
   for (const e of absent) {
     assert.strictEqual(e.index, -1, `${e.key} 未生成时不应有定位下标`)
     assert.strictEqual(e.lines, 0, `${e.key} 未生成时行数应为 0`)

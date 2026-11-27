@@ -124,9 +124,12 @@ function SwitchDefaultsPanel({ project }: { project: Project }) {
   return (
     <div className="flex h-full flex-col gap-2 p-4">
       <p className="text-muted-foreground font-mono text-xs">
-        设备级默认标准配置（管理平面 / AAA / SSH / SNMPv3 / VLAN / 二层防护 / M-LAG / 端口 / 路由）。
+        设备级标准配置：11 个平面全部输出（管理 / AAA / SSH / SNMPv3 / VLAN / 二层防护 / M-LAG / 端口 / 路由 /
+        VLAN-IF / 未使用端口），本机用不到的段整段删除。
         与命令行 <span className="text-slate-700">rdesign switch &lt;intent.yaml&gt;</span> 走同一条生成路径；
-        最佳实践基线可编辑且显式值优先；IP、端口、口令等未提供时输出 <span className="text-slate-700">&lt;待补充&gt;</span>。
+        最佳实践基线可编辑且显式值优先；IP、端口、口令等未提供时写
+        <span className="text-slate-700">{'{字段名}'}</span> 占位（如 <span className="text-slate-700">{'{mgmtIp}'}</span>），
+        文件末尾按「必备 / 骨架可选」两节列出。
       </p>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -187,7 +190,7 @@ function SwitchDefaultsPanel({ project }: { project: Project }) {
         <div className="flex min-h-0 flex-col gap-1">
           <span className="text-muted-foreground font-mono text-[11px]">
             {generated
-              ? `生成结果${missing.length > 0 ? ` · 待补充 ${missing.length} 项（见文末清单）` : ' · 无待补充项'}`
+              ? `生成结果${missing.length > 0 ? ` · 必备待补 ${missing.length} 项（见文末清单）` : ' · 无必备待补项'}`
               : '生成结果（意图有错误时不生成）'}
           </span>
           <ConfigSections text={generated ?? ''} emptyHint="# 先修正左侧意图文件的错误" nav="top" />

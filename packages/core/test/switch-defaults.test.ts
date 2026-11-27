@@ -141,16 +141,19 @@ test('未提供的口令/掩码/网关一律占位，不出现示例值', () => 
     structure: 'triple-fused',
   })
   const text = generateHuaweiDefaults(bare)
-  has(text, 'ip address <待补充> <待补充>')
-  has(text, '<待补充>')
+  has(text, 'ip address {mgmtIp} {mgmtPrefix}')
+  has(text, '{mgmtIp}')
   // 参考模板里的示例口令绝不能出现在生成结果中
   lacks(text, 'Project@2024')
   lacks(text, 'Project@2025')
   lacks(text, 'PROject@2024')
   // 旧实现曾硬编码 /24 掩码，必须已消除
   lacks(text, '255.255.255.0')
-  // 未提供 M-LAG 心跳 → 不应凭空生成 dfs-group
-  lacks(text, 'dfs-group')
+  // 未提供 M-LAG 心跳 → 骨架段照写，但域号只取最佳实践默认值、心跳地址留占位，
+  // 不能凭空编一个对端地址出来
+  has(text, 'dfs-group {mlagDomainId}')
+  has(text, 'peer {peerKeepAliveIp}')
+  has(text, '本机未提供心跳参数')
 })
 
 test('文件头与末尾都给出待补充提示与清单', () => {
@@ -161,8 +164,8 @@ test('文件头与末尾都给出待补充提示与清单', () => {
     structure: 'triple-fused',
   })
   const text = generateHuaweiDefaults(bare)
-  has(text, '待补充：')
-  has(text, '待补充清单')
+  has(text, '待补充（必备）')
+  has(text, '骨架可选')
   has(text, 'mgmt.ip')
   has(text, 'snmp.authPassword')
 })
@@ -268,10 +271,16 @@ test('显式关闭 M-LAG 时不生成 M-LAG 与 V-STP', () => {
     mlag: { enabled: false },
   })
   const text = generateHuaweiDefaults(intent)
-  lacks(text, 'dfs-group')
+  // 只看命令行：骨架段的注释里会提到 dfs-group（“服务器侧双归时加 …”），
+  // 那是给人看的说明，不是生成的配置。显式关闭 M-LAG 时真正要保证的是不落命令。
+  const cmds = text
+    .split('\n')
+    .filter((l) => l.trim() && !l.trim().startsWith('#'))
+    .join('\n')
+  lacks(cmds, 'dfs-group')
   lacks(text, 'stp v-stp enable')
   lacks(text, 'stp bridge-address')
-  has(text, '未启用 M-LAG')
+  has(text, '意图里显式关闭 M-LAG')
 })
 
 test('SNMPv2c 走降级提示，不生成 v3 命令', () => {

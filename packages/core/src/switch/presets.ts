@@ -15,6 +15,7 @@ import type {
   VlanDef,
 } from './types'
 import { SNMP_TEMPLATE_MISSING, routingEnabled } from './types'
+import { placeholderOf } from './placeholder'
 import { vlansForRoles } from './best-practice'
 
 /** 未提供参数的统一占位符；全文可 grep，刷入前必须清零 */
@@ -381,6 +382,10 @@ export function collectMissing(intent: SwitchIntent): MissingItem[] {
     }
   }
 
+  for (const item of out) {
+    const p = placeholderOf(item.field)
+    if (p) item.placeholder = p
+  }
   return out
 }
 

@@ -472,6 +472,15 @@ export interface MissingItem {
   field: string
   /** 人话说明 */
   hint: string
+  /**
+   * 配置正文里的占位符名（不带花括号），如 `mgmtIp` 对应正文的 `{mgmtIp}`。
+   * 与 `field` 分开是因为正文要能直接搜、能成批替换，YAML 路径里的点与中括号
+   * 在配置里既不好搜也不好用编辑器批量替换。
+   *
+   * 允许给两个名字：同一参数在点分掩码厂商（H3C/锐捷/中兴/迈普）与华为的前缀写法下
+   * 占位符不同（`{l3Mask}` / `{l3Prefix}`），清单要把两边都列出来，否则换一家就搜不到。
+   */
+  placeholder?: string | string[]
 }
 
 /**

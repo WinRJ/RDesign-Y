@@ -18,9 +18,10 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import assert from 'node:assert'
 import { has, section, summary, test } from './harness'
-import { TODO, collectMissing, createDefaultIntent, defaultVlansFor } from '../src/switch/presets'
+import { collectMissing, createDefaultIntent, defaultVlansFor } from '../src/switch/presets'
 import { generateSwitchDefaults } from '../src/switch'
 import { registeredSwitchVendors } from '../src/switch'
+import { resolvePanel } from '../src/switch/panel'
 import type { SwitchIntent, VendorId } from '../src/switch/types'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -51,7 +52,7 @@ const MODEL: Record<VendorId, string> = {
  */
 function referenceIntent(vendor: VendorId): SwitchIntent {
   const p = PORT_STYLE[vendor].speed
-  return createDefaultIntent({
+  const base = createDefaultIntent({
     hostname: 'dc-ASW-1.1',
     vendor,
     model: MODEL[vendor],
@@ -130,6 +131,21 @@ function referenceIntent(vendor: VendorId): SwitchIntent {
       },
     },
   })
+  // 骨架形态下 11 个平面全部落地，“参数给齐”就得把每一段都喂饱，否则断言只能放水：
+  //  · 显式 physicalPorts → 未使用端口有真实端口名，不落 {unusedPort}
+  //  · 给一个 VLAN 终结地址 → VLAN-IF 有真实接口，不落 {gatewayVlanId}
+  const structural = defaultVlansFor(base)
+  // 面板优先用型号表（这样“未使用端口”按真实面板全量展开，快照才覆盖得到逐口 shutdown）；
+  // 型号未收录的厂商退到 8 口显式子集，此时配置里会留 {unusedPort} 占位——那是正确输出
+  const panel = resolvePanel(vendor, MODEL[vendor])
+  const physicalPorts = panel.ok ? panel.panel.ports : [1, 2, 3, 4, 5, 6, 7, 8].map(p)
+  return {
+    ...base,
+    vlans: structural.map((v, i) =>
+      i === 0 ? { ...v, ip: '10.20.89.11', cidr: '10.20.89.0/24', gatewayEnabled: true } : v,
+    ),
+    ports: { ...base.ports, physicalPorts },
+  }
 }
 
 // 生成时间每次都变，且与配置内容无关——快照里必须掩掉，否则每天都“不一致”。
@@ -166,12 +182,15 @@ for (const vendor of registeredSwitchVendors()) {
   })
 
   // 占位符只允许出现在注释里（如“SNMPv3 模板未提供，需人工补”这类说明），
-  // 命令行里出现 <待补充> 就说明“参数给齐了还生成不出来”——要么意图模型缺字段，要么生成器算错。
+  // 命令行里出现 {字段名} 就说明“参数给齐了还生成不出来”——要么意图模型缺字段，要么生成器算错。
   test(`命令里不出现占位符：${vendor}`, () => {
+    // {unusedPort} 是唯一允许的例外：型号面板未收录时无法展开逐口 shutdown，
+    // 只能给出“按实际面板逐口复制”的骨架。其余参数缺失一律算失败。
     const bad = text
       .split('\n')
       .filter((l) => l.trim() && !l.trim().startsWith('#'))
-      .filter((l) => l.includes(TODO))
+      .filter((l) => /\{[A-Za-z][A-Za-z0-9]*\}/.test(l))
+      .filter((l) => !l.includes('{unusedPort}'))
     assert.strictEqual(
       bad.length,
       0,
@@ -233,7 +252,7 @@ for (const vendor of registeredSwitchVendors()) {
     assert.ok(m, '文件头缺少“待补充：N 项”统计行')
     assert.strictEqual(Number(m[1]), missing.length, `文件头写 ${m[1]} 项，collectMissing 实际 ${missing.length} 项`)
     // 清单里点名的每个字段，都要能在正文找到对应占位（否则是虚报）
-    const tail = text.slice(text.indexOf('待补充清单'))
+    const tail = text.slice(text.indexOf('待补充（必备）'))
     for (const item of missing) assert.ok(tail.includes(item.field), `清单缺少字段 ${item.field}`)
   })
 
@@ -249,15 +268,25 @@ for (const vendor of registeredSwitchVendors()) {
     }
   })
 
-  // “口令明文”不等于“缺了就写 cipher <待补充>”：那是语法错误的命令，
-  // 而 <待补充> 只是给人看的占位。缺口令时不带 cipher 参数，命令仍合法。
-  // 只看 SNMPv3 这两条：AAA 的 `password irreversible-cipher <待补充>` 是本来的占位写法。
-  test(`未提供口令时不生成 cipher 占位：${vendor}`, () => {
+  // 骨架形态下缺口令就写 `cipher {snmpAuthPassword}`：占位符本身就是“这里待填”的标记，
+  // 全文检索 “{” 能逐处定位，填完才刷。这与“产物不脱敏”并不冲突——占位不是脱敏，
+  // 是缺失标记；真给了口令就原样明文写进命令。
+  test(`未提供口令时写占位符：${vendor}`, () => {
     const text = normalize(generateSwitchDefaults(minimal))
-    assert.ok(
-      !/(authentication-mode|privacy-mode)\s+\S+\s+cipher\s+<待补充>/.test(text),
-      'SNMPv3 的 cipher 后面接了占位符，设备会直接报语法错',
-    )
+    const cmds = text
+      .split('\n')
+      .filter((l) => l.trim() && !l.trim().startsWith('#'))
+      .join('\n')
+    if (vendor === 'h3c' || vendor === 'zte') {
+      // 这两家参考模板没有 SNMPv3 语法，不生成命令，也就不该出现口令占位
+      // 清单与注释里会提这两个名字（告诉现场要补什么），只断言命令行为空
+      assert.ok(!cmds.includes('{snmpAuthPassword}'), '该厂商不生成 SNMPv3 命令，却出现了口令占位')
+      return
+    }
+    assert.ok(cmds.includes('{snmpAuthPassword}'), '缺 SNMP 认证口令却没写占位符')
+    assert.ok(cmds.includes('{snmpPrivPassword}'), '缺 SNMP 加密口令却没写占位符')
+    // 不再保留「口令未提供，执行时按提示输入」这类替身注释：占位符已经说明了这件事
+    assert.ok(!/口令未提供/.test(text), '仍留着“口令未提供”的替身注释，与占位符重复')
   })
 }
 

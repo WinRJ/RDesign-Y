@@ -2,9 +2,21 @@
 
 > 从 MEMORY.md 拆出（2026-11-25）。动 `core/src/switch/`、`best-practice`、`vendors/` 之前读。
 
+## 骨架形态：全平面 + `{字段名}` 占位（2026-11-27，RJ 定）
+
+- **默认 11 个平面全部输出**，`mlag.enabled: false` / `ports.shutdownUnused: false` 除外；只有意图显式给 `planes` 才裁剪。
+  推翻了 2026-11-25 的「不涉及整段不落地」：整段消失时分不清「本机不需要」与「生成器没做」。
+- **缺值一律写 `{字段名}`**（`placeholder.ts` 是名字唯一真源，`ph(v, key)` 第二参受字面量类型约束）。
+  形态小驼峰、可批量替换；`switch-skeleton.test.ts` 断言「命令里的每个占位符都能在尾部清单找到同名项」。
+- **清单两节**：`待补充（必备）` 与 `骨架可选`（保留那段才填）。前者参与文件头计数，后者不参与。
+- **口令也占位**（`cipher {snmpAuthPassword}`），不再「省略 cipher 参数 + 注释」。理由：骨架不是直刷产物。
+- **段顺序必须与 `CONFIG_PLANES` 一致**（调用顺序：ports → routing → gateway → unused），有测试盯着。
+- 改生成器仍要逐份读 golden diff；新增占位符要同时在 `placeholder.ts` 登记，否则清单搜不到。
+
 ## 配置平面是装配单位
 
-段落由 `switch/config-planes.ts` 的目录 + `composePlanes` 决定输出与否。改段落必须同步登记目录，`config-planes.test.ts` 会读生成器源码比对，漏登记则该段永远无条件输出、裁剪静默失效。
+段落由 `switch/config-planes.ts` 的目录 + `composePlanes` 决定输出与否（默认全平面，`planes` 显式才裁剪）。
+改段落必须同步登记目录，`config-planes.test.ts` 会读生成器源码比对，漏登记则该段永远无法被 `planes` 裁掉。
 
 三条连带约束：
 
@@ -40,7 +52,7 @@ M-LAG 横连的互联 VLAN 跑 OSPF（p2p，只宣告 loopback 与互联地址�
 
 ## 口令与快照
 
-- **产物口令明文，不加密不脱敏**（RJ 2026-11-23 定）：导入的口令原样进意图、明文写进命令（华为 `authentication-mode sha cipher <口令>`）。**不要再做「已提供 / 未提供」替身注释或掩码**——配置要能直接粘到设备上。缺口令时省略 `cipher` 参数（命令仍合法）+ 清单点名，不生成 `cipher <待补充>`。快照里的 `xxxxxx` 是测试数据规约，不是产物脱敏。
+- **产物口令明文，不加密不脱敏**（RJ 2026-11-23 定）：导入的口令原样进意图、明文写进命令（华为 `authentication-mode sha cipher <口令>`）。**不要再做掩码**。缺口令时写 `cipher {snmpAuthPassword}`（2026-11-27 改）——骨架形态不是直刷产物，占位符比替身注释更能说明缺什么；旧写法「省略 cipher 参数保持命令合法」已废弃。快照里的 `xxxxxx` 是测试数据规约，不是产物脱敏。
 - **改生成器必须同步全文快照并逐行读 diff**：`packages/core/test/golden-switch/*.cfg`，改完跑 `npm run test:update -w @rdesign/core`。快照固定的是「当前实现的输出」，不是「配置正确」的证明，无脑刷新等于固化缺陷。
 - **示例项目数据必须自洽**：`structure: triple-fused` 只能配 `plane: mgmt` 的 ASW；端口名必须落在型号面板内（CE6881-48S6CQ 是 48×10G + 6×100G → `10GE1/0/1..48` / `100GE1/0/1..6`，没有 `GE1/0/49`）。
 - **命名有规范但不强改**：`<角色>[-<用途>]-<组>.<序号>`；历史写法可解析并提示，`ASW-Storage` 语义不明直接报错，不猜用途。

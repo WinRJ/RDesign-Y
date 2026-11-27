@@ -94,6 +94,8 @@ export {
   type PanelResult,
 } from './panel'
 export { planGateways, type PlannedGateway } from './gateway'
+export { collectSkeletonGaps } from './skeleton-gaps'
+export { placeholderOf, placeholderNames, type PlaceholderKey } from './placeholder'
 export {
   CONFIG_PLANES,
   composePlanes,
@@ -116,7 +118,7 @@ export {
   type ConfigSection,
   type ConfigSectionGroup,
 } from './config-sections'
-export { CfgWriter, prefixToMask, hourOffset } from './writer'
+export { CfgWriter, ph, prefixToMask, hourOffset, writeFooter, writeHeader } from './writer'
 export { parseSwitchIntent, switchIntentTemplate, intentToYaml } from './intent-yaml'
 export {
   deriveIntents,

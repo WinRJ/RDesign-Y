@@ -94,7 +94,7 @@ test('每个组合都能生成，且不出现 undefined / NaN / [object Object]'
     for (const bad of ['undefined', 'NaN', '[object Object]', 'null']) {
       if (text.includes(bad)) failures.push(`${label(c)} 输出里出现 ${bad}`)
     }
-    if (!text.includes('待补充清单')) failures.push(`${label(c)} 缺待补充清单（最小意图必然有缺项）`)
+    if (!text.includes('待补充（必备）')) failures.push(`${label(c)} 缺待补充清单（最小意图必然有缺项）`)
   }
   assert.deepStrictEqual(failures, [], `\n${failures.slice(0, 12).join('\n')}`)
 })

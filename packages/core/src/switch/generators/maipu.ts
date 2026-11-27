@@ -7,7 +7,7 @@
 //  · SSH 只需 ip ssh server；聚合口为 link-aggregation<ID>
 //  · M-LAG 为 mlag domain + node id + keepalive ip，缺省复用管理口与 MGMT VRF
 
-import { PRESET, defaultVlansFor, TODO, mlagEnabled } from '../presets'
+import { PRESET, defaultVlansFor, mlagEnabled } from '../presets'
 import { vlanScopeHint } from '../best-practice'
 import { isValidVlanId } from '../../limits'
 import {
@@ -15,7 +15,7 @@ import {
   SEP,
   hourOffset,
   noteReferenceVlans,
-  orTodo,
+  ph,
   prefixToMask,
   writeFooter,
   writeHeader,
@@ -69,18 +69,18 @@ export function generateMaipuDefaults(intent: SwitchIntent): string {
   w.open('interface dc0')
   w.add('description Out-of-band management')
   w.add(`ip vrf forwarding ${vrf}`)
-  w.add(`ip address ${orTodo(mgmt.ip)} ${prefixToMask(mgmt.prefix)}`)
+  w.add(`ip address ${ph(mgmt.ip, 'mgmtIp')} ${prefixToMask(mgmt.prefix, 'mgmtMask')}`)
   w.add('exit')
   w.close()
 
   w.add(SEP)
-  w.add(`ip route vrf ${vrf} 0.0.0.0 0.0.0.0 ${orTodo(mgmt.routeNextHop ?? mgmt.gateway)} name mgmt_route`)
+  w.add(`ip route vrf ${vrf} 0.0.0.0 0.0.0.0 ${ph(mgmt.routeNextHop ?? mgmt.gateway, 'mgmtGateway')} name mgmt_route`)
 
   w.add(SEP)
   w.comment('LoopBack0：路由 ID')
   w.open('interface loopback0')
   w.add('description RouteID')
-  w.add(`ip address ${orTodo(intent.loopback?.ip)} 255.255.255.255`)
+  w.add(`ip address ${ph(intent.loopback?.ip, 'loopbackIp')} 255.255.255.255`)
   w.add('exit')
   w.close()
 
@@ -106,7 +106,7 @@ export function generateMaipuDefaults(intent: SwitchIntent): string {
     w.open(`local-user ${u.name} class manager`)
     w.add('service-type ssh')
     w.add(`user-role ${maipuRole(u)}`)
-    w.add(`password 0 ${orTodo(u.password)}`)
+    w.add(`password 0 ${ph(u.password, `${u.name}Password`)}`)
     w.add('password-control livetime 2160')
     w.add('password-control max-try-time 5')
     const priv = maipuPrivilege(u)
@@ -120,7 +120,7 @@ export function generateMaipuDefaults(intent: SwitchIntent): string {
   w.add('password-control complexity min-length 8')
   w.add('password-control complexity composition type-number 3')
   w.add('password-control complexity with user-name-check')
-  w.add(`enable password ${intent.ssh?.enablePassword ?? TODO}`)
+  w.add(`enable password ${ph(intent.ssh?.enablePassword, 'enablePassword')}`)
 
   if (intent.ssh?.enabled === false) {
     w.comment('SSH 已显式关闭，跳过 SSH 与用户线配置')
@@ -133,7 +133,7 @@ export function generateMaipuDefaults(intent: SwitchIntent): string {
     w.comment('Console 用户线')
     w.open('line con 0')
     w.add('exec-timeout 600 0')
-    w.add(`password ${orTodo(intent.ssh?.consolePassword)}`)
+    w.add(`password ${ph(intent.ssh?.consolePassword, 'consolePassword')}`)
     w.add('login password')
     w.add('exit')
     w.close()
@@ -162,7 +162,7 @@ export function generateMaipuDefaults(intent: SwitchIntent): string {
   w.add('ntp enable')
   const ntpServers = mgmt.ntpServers ?? []
   if (ntpServers.length > 0) for (const s of ntpServers) w.add(`ntp server vrf ${vrf} ${s} source dc0`)
-  else w.add(`ntp server vrf ${vrf} ${TODO} source dc0`)
+  else w.add(`ntp server vrf ${vrf} ${ph(undefined, 'ntpServer')} source dc0`)
 
   // ---------- SNMP ----------
   w.blank()
@@ -172,7 +172,7 @@ export function generateMaipuDefaults(intent: SwitchIntent): string {
     w.comment('首期仅提供 SNMPv3 模板；v2c 需按项目安全规范补充 community 与 ACL')
   } else {
     w.add('snmp-server start')
-    w.add(`snmp-server contact ${snmp.contact ?? TODO}`)
+    w.add(`snmp-server contact ${ph(snmp.contact, 'snmpContact')}`)
     w.add('snmp-server view ISO 1 include')
     for (const oid of ['1.2', '1.0.8802', '1.1.2', '1.3.111', '1.3.6.1']) w.add(`snmp-server view default ${oid} include`)
     const group = snmp.group ?? PRESET.snmpGroup
@@ -181,7 +181,7 @@ export function generateMaipuDefaults(intent: SwitchIntent): string {
     w.add(
       `snmp-server user ${snmp.user ?? PRESET.snmpUser} ${group} v3 auth ${
         snmp.authProtocol ?? PRESET.snmpAuthProtocol
-      } ${orTodo(snmp.authPassword)} encrypt aes ${orTodo(snmp.privPassword)}`,
+      } ${ph(snmp.authPassword, 'snmpAuthPassword')} encrypt aes ${ph(snmp.privPassword, 'snmpPrivPassword')}`,
     )
   }
 
@@ -197,12 +197,21 @@ export function generateMaipuDefaults(intent: SwitchIntent): string {
     w.comment(line)
   }
   // 过滤非法 VLAN id：批量规划的 VLAN ID 输入框会放过 -1 / 9999，这里生成兜底，不出「vlan -1」
-  const vlans = (intent.vlans ?? []).filter((v) => isValidVlanId(v.id)).sort((a, b) => a.id - b.id)
+  const plannedVlans = (intent.vlans ?? []).filter((v) => isValidVlanId(v.id)).sort((a, b) => a.id - b.id)
+  // 未录入清单时用最佳实践的结构默认值：来源是角色—平面归属，不是编造
+  const structural = plannedVlans.length === 0
+    ? defaultVlansFor(intent).filter((v) => isValidVlanId(v.id)).sort((a, b) => a.id - b.id)
+    : []
+  const vlans = plannedVlans.length > 0 ? plannedVlans : structural
+  if (plannedVlans.length === 0 && structural.length > 0) {
+    w.comment('本机未录入 VLAN 清单：以下按 Y云 最佳实践的结构归属生成，VLAN ID 必须按本项目 IP 规划核对')
+  }
   if (vlans.length === 0) {
-    if (defaultVlansFor(intent).length > 0) {
-      w.comment(`VLAN 清单未提供：${TODO}`)
-    }
-  } else {
+    w.comment('本机不终结任何 VLAN（结构推导为空），按需补一条；不需要请整段删除')
+    w.open(`vlan ${ph(undefined, 'vlanId')}`)
+    w.add(`name ${ph(undefined, 'vlanName')}`)
+    w.add('exit')
+    w.close()
     for (const v of vlans) {
       w.open(`vlan ${v.id}`)
       w.add(`name ${v.name}`)
@@ -211,7 +220,6 @@ export function generateMaipuDefaults(intent: SwitchIntent): string {
     }
   }
 
-  writeMaipuGateways(w, intent)
 
   // ---------- 二层防护 ----------
   w.blank()
@@ -223,18 +231,24 @@ export function generateMaipuDefaults(intent: SwitchIntent): string {
   w.add('mac-address software-learning enable')
 
   // ---------- M-LAG ----------
+
   w.blank()
   w.section('M-LAG')
-  if (!mlag) {
-    w.comment('未启用 M-LAG（缺心跳参数或显式关闭），本段跳过')
+  if (intent.mlag?.enabled === false) {
+    w.comment('意图里显式关闭 M-LAG（mlag.enabled: false），本段不输出')
   } else {
     const m = intent.mlag ?? {}
+    if (!mlag) {
+      w.comment('本机未提供心跳参数，按标准骨架输出；单机运行请整段删除')
+      w.comment('启用条件：意图里给 mlag.peerKeepAliveIp 或 mlag.peerLinkPorts，或显式 mlag.enabled: true')
+    }
+
     w.comment('心跳复用管理口与 MGMT VRF（独立心跳口见参考模板注释）')
-    w.open(`mlag domain ${orTodo(m.domainId)}`)
-    w.add(`node id ${orTodo(m.systemNumber)}`)
+    w.open(`mlag domain ${ph(m.domainId, 'mlagDomainId')}`)
+    w.add(`node id ${ph(m.systemNumber, 'mlagSystemNumber')}`)
     w.comment('优先级越小越优，两台必须不同')
-    w.add(`node role-priority ${orTodo(m.priority)}`)
-    w.add(`keepalive ip destination ${orTodo(m.peerKeepAliveIp)} source ${orTodo(m.keepAliveIp ?? mgmt.ip)} vrf ${vrf}`)
+    w.add(`node role-priority ${ph(m.priority, 'mlagPriority')}`)
+    w.add(`keepalive ip destination ${ph(m.peerKeepAliveIp, 'peerKeepAliveIp')} source ${ph(m.keepAliveIp ?? mgmt.ip, 'mgmtIp')} vrf ${vrf}`)
     w.add('exit')
     w.close()
 
@@ -248,7 +262,7 @@ export function generateMaipuDefaults(intent: SwitchIntent): string {
       w.add('exit')
       w.close()
     }
-    if (!m.peerLinkPorts?.length) w.comment(`peer-link 物理成员口未提供：${TODO}`)
+    if (!m.peerLinkPorts?.length) w.comment('peer-link 物理成员口未提供：{peerLinkPorts}（逐口加入聚合组）')
 
     w.add(SEP)
     w.open(`interface link-aggregation${trunkId}`)
@@ -263,8 +277,9 @@ export function generateMaipuDefaults(intent: SwitchIntent): string {
   }
 
   writeMaipuPorts(w, intent)
-  writeMaipuUnusedPorts(w, intent)
   writeMaipuRouting(w, intent)
+  writeMaipuGateways(w, intent)
+  writeMaipuUnusedPorts(w, intent)
 
   w.blank()
   w.add('end')
@@ -280,10 +295,12 @@ export function generateMaipuDefaults(intent: SwitchIntent): string {
 function writeMaipuPorts(w: CfgWriter, intent: SwitchIntent): void {
   const bundles = planBundles(intent)
   const links = planL3Links(intent)
-  if (bundles.length === 0 && links.length === 0) return
 
   w.blank()
   w.section('端口平面')
+  if (bundles.length === 0 && links.length === 0) {
+    w.comment('本机未提供端口规划，按标准骨架输出；不需要请整段删除')
+  }
 
   for (const [bi, b] of bundles.entries()) {
     if (bi > 0) w.add(SEP)
@@ -301,19 +318,19 @@ function writeMaipuPorts(w: CfgWriter, intent: SwitchIntent): void {
         w.close()
       }
     } else {
-      w.comment(`聚合口 ${b.trunkId} 的物理成员口未提供：${TODO}`)
+      w.comment(`聚合口 ${b.trunkId} 的物理成员口未提供：{memberPorts}（逐口加入聚合组）`)
     }
 
     w.open(`interface link-aggregation${b.trunkId}`)
     if (b.description) w.add(`description ${b.description}`)
     if (b.mode === 'access') {
       w.add('switchport mode access')
-      w.add(`switchport access vlan ${b.pvid !== undefined ? b.pvid : TODO}`)
+      w.add(`switchport access vlan ${b.pvid !== undefined ? b.pvid : ph(undefined, 'pvid')}`)
     } else {
       w.add('switchport mode trunk')
       // 模板中 add 只出现过单 VLAN 写法，多 VLAN 逐条 add 是最安全的等价形式
       for (const v of b.allowVlans) w.add(`switchport trunk allowed vlan add ${v}`)
-      if (b.allowVlans.length === 0) w.add(`switchport trunk allowed vlan add ${TODO}`)
+      if (b.allowVlans.length === 0) w.add(`switchport trunk allowed vlan add ${ph(undefined, 'allowVlans')}`)
       w.add('no switchport trunk allowed vlan 1')
       if (b.pvid !== undefined) w.add(`switchport trunk pvid vlan ${b.pvid}`)
     }
@@ -328,7 +345,34 @@ function writeMaipuPorts(w: CfgWriter, intent: SwitchIntent): void {
     w.open(`interface ${l.interface}`)
     w.add('no switchport')
     if (l.peerHostname) w.add(`description To_${l.peerHostname}`)
-    w.add(`ip address ${l.ip} ${prefixToMask(l.prefix)}`)
+    w.add(`ip address ${l.ip} ${prefixToMask(l.prefix, 'l3Mask')}`)
+    w.add('exit')
+    w.close()
+  }
+
+  // 骨架：没有规划时给一条聚合口 + 一条三层互联口，端口名留占位
+  if (bundles.length === 0) {
+    w.comment('聚合口骨架：服务器接入按规划逐口填；成员口另开 interface <口名> → link-aggregation <聚合口> active')
+    w.add(`link-aggregation ${ph(undefined, 'trunkId')} mode lacp`)
+    w.open(`interface ${ph(undefined, 'memberPorts')}`)
+    w.add(`link-aggregation ${ph(undefined, 'trunkId')} active`)
+    w.add('exit')
+    w.close()
+    w.open(`interface link-aggregation${ph(undefined, 'trunkId')}`)
+    w.add(`description ${ph(undefined, 'bundleDescription')}`)
+    w.add('switchport mode trunk')
+    w.add(`switchport trunk allowed vlan add ${ph(undefined, 'allowVlans')}`)
+    w.add('no switchport trunk allowed vlan 1')
+    w.add('exit')
+    w.close()
+  }
+  if (links.length === 0) {
+    if (bundles.length === 0) w.add(SEP)
+    w.comment('三层互联口骨架：上行按规划逐口填（no switchport 后配地址）')
+    w.open(`interface ${ph(undefined, 'l3Interface')}`)
+    w.add('no switchport')
+    w.add(`description To_${ph(undefined, 'peerHostname')}`)
+    w.add(`ip address ${ph(undefined, 'l3Ip')} ${ph(undefined, 'l3Mask')}`)
     w.add('exit')
     w.close()
   }
@@ -338,74 +382,91 @@ function writeMaipuPorts(w: CfgWriter, intent: SwitchIntent): void {
 function writeMaipuRouting(w: CfgWriter, intent: SwitchIntent): void {
   const ospf = planOspf(intent)
   const bgp = planBgp(intent)
-  if (!ospf.enabled && !bgp.enabled) return
 
   w.blank()
   w.section('路由平面')
   w.comment('模型：M-LAG 横连跑 OSPF 传 loopback 路由，再经 loopback 建 iBGP；上行用直连口建 eBGP')
+  if (!ospf.enabled && !bgp.enabled) {
+    w.comment('本机未规划动态路由，按标准骨架输出；不需要请整段删除')
+  }
 
-  if (ospf.enabled) {
-    w.comment('OSPF 互联 VLAN：M-LAG peer-link 上跑 p2p（项目级参数）')
-    if (isValidVlanId(ospf.interlinkVlan)) {
-      w.open(`interface vlan${ospf.interlinkVlan}`)
-      w.add('description Ospf-Link')
-      w.add(`ip address ${orTodo(ospf.interlinkIp)} ${prefixToMask(ospf.interlinkPrefix)}`)
-      w.add('ip ospf network point-to-point')
-      w.add('exit')
-      w.close()
-    } else {
-      w.comment(`OSPF 互联 VLAN 未提供或越界：vlan ${TODO}（项目级参数，禁止猜）`)
-    }
+  const interlinkVlan = isValidVlanId(ospf.interlinkVlan) ? ospf.interlinkVlan : ph(undefined, 'interlinkVlan')
+  w.comment('OSPF 互联 VLAN：M-LAG peer-link 上跑 p2p（项目级参数）')
+  w.open(`interface vlan${interlinkVlan}`)
+  w.add('description Ospf-Link')
+  w.add(`ip address ${ph(ospf.interlinkIp, 'interlinkIp')} ${prefixToMask(ospf.interlinkPrefix, 'interlinkMask')}`)
+  w.add('ip ospf network point-to-point')
+  w.add('exit')
+  w.close()
 
-    w.add(SEP)
-    w.open(`router ospf ${ospf.processId}`)
-    w.add(`router-id ${orTodo(ospf.routerId)}`)
-    w.add('passive-interface default')
-    w.add(`no passive-interface vlan${isValidVlanId(ospf.interlinkVlan) ? ospf.interlinkVlan : TODO}`)
+  w.add(SEP)
+  w.open(`router ospf ${ospf.processId}`)
+  w.add(`router-id ${ph(ospf.routerId, 'loopbackIp')}`)
+  w.add('passive-interface default')
+  w.add(`no passive-interface vlan${interlinkVlan}`)
+  if (ospf.networks.length === 0) {
+    w.add(`network ${ph(undefined, 'ospfNetwork')} ${ph(undefined, 'ospfWildcard')} area ${ospf.area}`)
+  } else {
     for (const n of ospf.networks) {
-      w.add(`network ${n.ip} ${prefixToWildcard(n.prefix) ?? TODO} area ${ospf.area}`)
+      w.add(`network ${n.ip} ${prefixToWildcard(n.prefix) ?? ph(undefined, 'ospfWildcard')} area ${ospf.area}`)
     }
-    w.add('exit')
-    w.close()
+  }
+  w.add('exit')
+  w.close()
+
+  w.add(SEP)
+  w.comment('BGP：横向 iBGP 经 loopback（同一 AS），上行 eBGP 走直连口')
+  w.open(`router bgp ${ph(bgp.as, 'bgpAs')}`)
+  w.add('no auto-summary')
+  w.add('no synchronization')
+  w.add(`bgp router-id ${ph(bgp.routerId, 'loopbackIp')}`)
+
+  const noPeers = bgp.ibgp.length === 0 && bgp.ebgp.length === 0
+  if (bgp.ibgp.length > 0) {
+    w.add('neighbor PEER-IBGP peer-group')
+    if (bgp.as !== undefined) w.add(`neighbor PEER-IBGP remote-as ${bgp.as}`)
+    w.add('neighbor PEER-IBGP next-hop-self')
+    w.add(`neighbor PEER-IBGP update-source ${bgp.ibgp[0]?.updateSource ?? 'loopback0'}`)
+    for (const p of bgp.ibgp) w.add(`neighbor ${p.address} peer-group PEER-IBGP`)
+  }
+  if (bgp.ebgp.length > 0) {
+    w.add('neighbor PEER-EBGP peer-group')
+    for (const p of bgp.ebgp) {
+      if (p.as !== undefined) w.add(`neighbor ${p.address} remote-as ${p.as}`)
+      w.add(`neighbor ${p.address} peer-group PEER-EBGP`)
+    }
+  }
+  if (noPeers) {
+    w.comment('骨架：横向 iBGP 邻居（上行 eBGP 另加 neighbor PEER-EBGP peer-group，remote-as 填对端 AS）')
+    w.add('neighbor PEER-IBGP peer-group')
+    w.add(`neighbor PEER-IBGP remote-as ${ph(bgp.as, 'bgpAs')}`)
+    w.add('neighbor PEER-IBGP next-hop-self')
+    w.add('neighbor PEER-IBGP update-source loopback0')
+    w.add(`neighbor ${ph(undefined, 'bgpPeerIp')} remote-as ${ph(undefined, 'bgpPeerAs')}`)
+    w.add(`neighbor ${ph(undefined, 'bgpPeerIp')} peer-group PEER-IBGP`)
   }
 
-  if (bgp.enabled) {
-    if (ospf.enabled) w.add(SEP)
-    w.comment('BGP：横向 iBGP 经 loopback（同一 AS），上行 eBGP 走直连口')
-    w.open(`router bgp ${orTodo(bgp.as)}`)
-    w.add('no auto-summary')
-    w.add('no synchronization')
-    w.add(`bgp router-id ${orTodo(bgp.routerId)}`)
-
-    if (bgp.ibgp.length > 0) {
-      w.add('neighbor PEER-IBGP peer-group')
-      if (bgp.as !== undefined) w.add(`neighbor PEER-IBGP remote-as ${bgp.as}`)
-      w.add('neighbor PEER-IBGP next-hop-self')
-      w.add(`neighbor PEER-IBGP update-source ${bgp.ibgp[0]?.updateSource ?? 'loopback0'}`)
-      for (const p of bgp.ibgp) w.add(`neighbor ${p.address} peer-group PEER-IBGP`)
-    }
-    if (bgp.ebgp.length > 0) {
-      w.add('neighbor PEER-EBGP peer-group')
-      for (const p of bgp.ebgp) {
-        if (p.as !== undefined) w.add(`neighbor ${p.address} remote-as ${p.as}`)
-        w.add(`neighbor ${p.address} peer-group PEER-EBGP`)
-      }
-    }
-
-    w.enter('address-family ipv4 unicast')
-    for (const n of bgp.networks) w.add(`network ${n.ip} ${prefixToMask(n.prefix)}`)
-    w.leave('exit')
-    w.add('exit')
-    w.close()
-  }
+  w.enter('address-family ipv4 unicast')
+  for (const n of bgp.networks) w.add(`network ${n.ip} ${prefixToMask(n.prefix)}`)
+  w.leave('exit')
+  w.add('exit')
+  w.close()
 }
 
 
 function writeMaipuGateways(w: CfgWriter, intent: SwitchIntent): void {
   const gateways = planGateways(intent)
-  if (gateways.length === 0) return
   w.blank()
   w.section('VLAN-IF 业务网关')
+  if (gateways.length === 0) {
+    w.comment('本机未提供需要终结网关的 VLAN，按标准骨架输出；不需要请整段删除')
+    w.open(`interface vlan${ph(undefined, 'gatewayVlanId')}`)
+    w.add(`description ${ph(undefined, 'gatewayName')}`)
+    w.add(`ip address ${ph(undefined, 'gatewayIp')} ${ph(undefined, 'gatewayPrefix')}`)
+    w.add('exit')
+    w.close()
+    return
+  }
   for (const gateway of gateways) {
     w.open(`interface vlan${gateway.id}`)
     w.add(`description ${gateway.name}`)
@@ -413,7 +474,7 @@ function writeMaipuGateways(w: CfgWriter, intent: SwitchIntent): void {
       w.add('jumbo-frame enable')
       w.add(`mtu ${gateway.mtu}`)
     }
-    w.add(`ip address ${orTodo(gateway.ip)} ${orTodo(gateway.prefix)}`)
+    w.add(`ip address ${ph(gateway.ip, 'gatewayIp')} ${ph(gateway.prefix, 'gatewayPrefix')}`)
     if (gateway.vrrpVirtualIp) {
       w.add(`vrrp ${gateway.vrrpVrid} ip ${gateway.vrrpVirtualIp}`)
       if (gateway.vrrpPriority !== undefined) w.add(`vrrp ${gateway.vrrpVrid} priority ${gateway.vrrpPriority}`)
@@ -431,9 +492,21 @@ function writeMaipuGateways(w: CfgWriter, intent: SwitchIntent): void {
 
 function writeMaipuUnusedPorts(w: CfgWriter, intent: SwitchIntent): void {
   const ports = planUnusedPorts(intent)
-  if (ports.length === 0) return
   w.blank()
   w.section('未使用端口（默认 shutdown）')
+  if (intent.ports?.shutdownUnused === false) {
+    w.comment('意图里显式关闭未使用端口自动 shutdown（ports.shutdownUnused: false），本段不输出')
+    return
+  }
+  if (ports.length === 0) {
+    w.comment('型号面板未收录、也未给显式端口清单，按骨架输出一条示例；实际按面板逐口复制')
+    w.open(`interface ${ph(undefined, 'unusedPort')}`)
+    w.add('description Unused-Shutdown')
+    w.add('shutdown')
+    w.add('exit')
+    w.close()
+    return
+  }
   const basis = panelBasis(intent)
   if (basis) w.comment(basis)
   for (const port of ports) {

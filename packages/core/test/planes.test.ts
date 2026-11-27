@@ -191,11 +191,11 @@ test('三层互联口：undo portswitch + 点分掩码', () => {
   has(t, 'description To_PSW-1.1')
 })
 
-test('成员口未提供时输出待补充，不猜端口名', () => {
+test('成员口未提供时写占位符，不猜端口名', () => {
   const i = baseIntent()
   i.ports = { bundles: [{ trunkId: 9, memberPorts: [] }] }
   const t = generateHuaweiDefaults(i)
-  has(t, 'trunkport <待补充>')
+  has(t, 'trunkport {memberPorts}')
 })
 
 section('华为生成结果：路由平面')
@@ -223,11 +223,13 @@ test('BGP：iBGP 经 loopback、eBGP 绑直连口', () => {
   has(t, 'network 44.10.0.0 255.255.0.0')
 })
 
-test('未提供 OSPF 互联 VLAN 时输出待补充并列入清单', () => {
+test('未提供 OSPF 互联 VLAN 时写占位符并列入清单', () => {
   const i = baseIntent()
   i.routing!.ospf!.interlinkVlan = undefined
   const t = generateHuaweiDefaults(i)
-  has(t, 'OSPF 互联 VLAN 未提供')
+  has(t, 'vlan {interlinkVlan}')
+  has(t, 'interface Vlanif{interlinkVlan}')
+  has(t, 'undo silent-interface Vlanif{interlinkVlan}')
   has(t, 'routing.ospf.interlinkVlan')
 })
 
@@ -240,8 +242,9 @@ test('OSPF 互联 VLAN 越界（99999）被过滤，不进 vlan / Vlanif 命令'
   lacks(t, 'vlan 99999')
   lacks(t, 'interface Vlanif99999')
   lacks(t, 'undo silent-interface Vlanif99999')
-  // 走的是「未提供或越界」分支，不猜
-  has(t, 'OSPF 互联 VLAN 未提供或越界')
+  // 越界与未提供走同一分支：都写占位符，不猜
+  has(t, 'interface Vlanif{interlinkVlan}')
+  has(t, 'undo silent-interface Vlanif{interlinkVlan}')
 })
 
 test('VLAN-IF 网关 MTU 越界被过滤，不进 mtu 命令', () => {
@@ -254,12 +257,15 @@ test('VLAN-IF 网关 MTU 越界被过滤，不进 mtu 命令', () => {
   lacks(t, 'mtu 999999')
 })
 
-test('未启用路由时整节不生成（不臆造 OSPF/BGP）', () => {
+test('未启用路由时输出骨架并说明，不臆造邻居与 AS', () => {
   const i = baseIntent()
   i.routing = undefined
   const t = generateHuaweiDefaults(i)
-  lacks(t, '# ---- 路由平面 ----')
-  lacks(t, 'ospf 1 router-id')
+  // 骨架形态下路由段照样出现，但每个项目级取值都是占位符，不能出现具体邻居
+  has(t, '# ---- 路由平面 ----')
+  has(t, '本机未规划动态路由')
+  has(t, 'bgp {bgpAs}')
+  lacks(t, 'peer 44.0.84.10')
   lacks(t, 'bgp 65100')
 })
 

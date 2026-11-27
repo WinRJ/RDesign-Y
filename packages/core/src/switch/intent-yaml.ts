@@ -1,7 +1,7 @@
 // 交换机配置意图的 YAML 读写
 //
 // 与项目模型（Project）无关：一个意图文件 = 一台交换机。
-// 解析只做结构校验，不补任何默认值——缺什么由生成器输出 <待补充>，避免“导入即被填满”。
+// 解析只做结构校验，不补任何默认值——缺什么由生成器写 `{字段名}` 占位，避免“导入即被填满”。
 
 import { load as yamlLoad, dump as yamlDump } from 'js-yaml'
 import {
@@ -229,7 +229,7 @@ export function intentToYaml(intent: SwitchIntent): string {
 export function switchIntentTemplate(): string {
   return `# RDesign 交换机配置意图（一台交换机一份）
 # 最佳实践只预填缺失的 AS、VLAN、OSPF VLAN、M-LAG 域号，显式值优先
-# IP、端口、口令等不编造；未提供的敏感项输出 <待补充>，示例地址均需替换
+# IP、端口、口令等不编造；未提供的项写作 {字段名} 占位（如 {mgmtIp}），示例地址均需替换
 hostname: dc-ASW-1.1
 vendor: huawei              # huawei | h3c | maipu | ruijie | zte
 model: CE6866               # 型号影响 M-LAG 三层转发增强的写法
@@ -240,7 +240,7 @@ aswKind: compute            # compute 计算节点 | stor-mgmt 块存储业务 |
 # 角色复用：一台设备同时承担多个角色时列出额外角色，主角色仍写 role。
 # VLAN 集合按各角色并集推导；不写就是单角色。
 # roles: [ISW]
-# 平面清单：默认按“角色 + 已录数据”自动组合（M-LAG 未成对、未规划路由、无网关 VLAN 的段落不会输出）。
+# 平面清单：不写 = 11 个平面全部输出（缺参数的段写 {字段名} 占位，本机用不到的段由你删）。
 # 只想要其中几段时显式列出；依赖段会自动补回并在文件头写明。
 # planes: [mgmt, aaa, vlan, l2guard, ports]
 # collapsed: true          # 仅 role: ISW 且与 ASW 复用同一台设备时置 true；只有此时 ISW 才终结 VLAN 92
@@ -264,11 +264,11 @@ aaa:
     - { name: auditadmin, role: audit }
 
 ssh:
-  consolePassword:          # 留空 → <待补充>
+  consolePassword:          # 留空 → {consolePassword}
 
 snmp:
   version: v3
-  authPassword:             # 留空 → <待补充>
+  authPassword:             # 留空 → {snmpAuthPassword}
   privPassword:
 
 mlag:
@@ -278,16 +278,16 @@ mlag:
   peerKeepAliveIp: 192.168.1.4
   keepAliveInterface: XGE1/0/48      # H3C/中兴要求独立心跳口
   peerLinkPorts: [100GE1/0/1, 100GE1/0/2]
-  priority:                 # 两台必须不同，留空 → <待补充>
+  priority:                 # 两台必须不同，留空 → {mlagPriority}
 
 l2:
-  bridgeAddress:            # V-STP 桥 MAC，留空 → <待补充>
+  bridgeAddress:            # V-STP 桥 MAC，留空 → {bridgeAddress}
 
 loopback:
   ip: 192.168.3.3
 
 # 端口平面：聚合口（服务器/裸金属接入）与三层互联口（上行）
-# 端口名逐机型不同，必须按本机实际面板填写；成员口留空会被列为待补充
+# 端口名逐机型不同，必须按本机实际面板填写；成员口留空会写 {memberPorts} 并列入清单
 ports:
   physicalPorts: [10GE1/0/1, 10GE1/0/2, 10GE1/0/3, 100GE1/0/1, 100GE1/0/2, 100GE1/0/5, 100GE1/0/6]
   unusedPorts: []            # 额外指定关闭的端口；与已占用端口冲突时阻断生成
