@@ -28,6 +28,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { downloadFile } from '@/lib/export'
+import ConfigSections from './ConfigSections'
 import { Download, Play, Plus, Trash2 } from 'lucide-react'
 
 interface VlanForm {
@@ -323,9 +324,11 @@ export default function SwitchBatchPanel({ projectName }: { projectName: string 
             {result.configs.map((item, index) => <Button key={item.hostname} variant={index === selected ? 'default' : 'outline'} size="sm" onClick={() => setSelected(index)}>{item.hostname}</Button>)}
           </div>
         )}
-        <pre className="form-card form-card--config min-h-0 flex-1 overflow-auto p-3 font-mono text-[11px] leading-relaxed text-slate-700">
-          {current?.config ?? '# 填写左侧规划后点击“校验并生成配置”\n# 有错误时不会生成正式配置；待补充项会在文件末尾集中列出。'}
-        </pre>
+        <ConfigSections
+          nav="top"
+          text={current?.config ?? ''}
+          emptyHint={'# 填写左侧规划后点击“校验并生成配置”\n# 有错误时不会生成正式配置；待补充项会在文件末尾集中列出。'}
+        />
         {current && <p className="text-muted-foreground font-mono text-[11px]">{current.hostname} · 待补充 {current.missing.length} 项；未使用端口已按要求显式 shutdown。</p>}
       </div>
     </div>

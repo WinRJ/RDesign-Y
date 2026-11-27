@@ -1,0 +1,143 @@
+// 配置分段：页面按「配置平面 / 其他配置」导航的数据来源
+//
+// 这组测试只盯一件事：**切分不能改产物**。
+// 段文本会被原样贴给用户看，少一行、多一行空行，都会让人以为「页面上的」就是「设备上的」。
+// 所以最硬的一条断言是「各段拼回 == 原文」，其余断言都是分组与识别的兜底。
+
+import { section, summary, test } from './harness'
+import assert from 'node:assert'
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  DEVICE_MGMT_PLANES,
+  groupOfPlane,
+  planOfSectionTitleLoose,
+  splitConfigSections,
+} from '../src/switch/config-sections'
+import { CONFIG_PLANES } from '../src/switch/config-planes'
+import { createDefaultIntent } from '../src/switch/presets'
+import { generateSwitchDefaults } from '../src/switch/index'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const golden = readFileSync(resolve(here, 'golden-switch/huawei.cfg'), 'utf8').replace(/\r\n/g, '\n')
+
+/** 拼回检验：段间用 \n 连接，去掉尾部因过滤空段而丢的换行 */
+function joinBack(text: string): string {
+  return splitConfigSections(text)
+    .map((s) => s.text)
+    .join('\n')
+}
+
+section('切分不改产物')
+
+test('整机默认配置：各段拼回与原文逐字一致', () => {
+  assert.strictEqual(joinBack(golden), golden)
+})
+
+test('带待补充清单的配置：拼回同样逐字一致', () => {
+  const intent = createDefaultIntent({ hostname: 'dc-ASW-1.1', vendor: 'huawei', role: 'ASW', structure: 'triple-fused' })
+  const text = generateSwitchDefaults(intent)
+  assert.ok(text.includes('待补充清单'), '夹具应含待补充清单，否则这条断言测不到文末切分')
+  assert.strictEqual(joinBack(text), text)
+})
+
+test('段数与段头数对得上，没有段落被并进隔壁', () => {
+  const heads = [...golden.matchAll(/^# ---- (.+) ----$/gm)].map((m) => m[1])
+  const titles = splitConfigSections(golden).map((s) => s.title)
+  for (const h of heads) assert.ok(titles.includes(h), `段头「${h}」没有独立成段`)
+  assert.strictEqual(titles[0], '设备信息', '首个段头之前的内容应归「设备信息」')
+})
+
+test('段内行数不含空行，且段头三行算在段内', () => {
+  const mgmt = splitConfigSections(golden).find((s) => s.title === '管理平面')
+  assert.ok(mgmt, 'golden 里应有管理平面')
+  assert.ok(mgmt.text.startsWith('#\n# ---- 管理平面 ----\n#'), '段头三行应完整落在段内')
+  assert.strictEqual(mgmt.lines, mgmt.text.split('\n').filter((l) => l.trim() !== '').length)
+})
+
+section('分组：平面 vs 其他配置')
+
+test('网络/转发相关段落归「配置平面」', () => {
+  const secs = splitConfigSections(golden)
+  const planeIds = secs.filter((s) => s.group === 'plane').map((s) => s.plane)
+  // 这份 golden 只覆盖到路由平面；VLAN-IF 网关与未使用端口不一定出现，
+  // 那两个标题的识别由下面「目录全覆盖」一条兜住
+  for (const id of ['mgmt', 'vlan', 'l2guard', 'mlag', 'ports', 'routing'] as const) {
+    assert.ok(planeIds.includes(id), `「${id}」应识别为配置平面`)
+  }
+})
+
+test('平面目录里每个段标题都能被切分器认回自己（含厂商叫法）', () => {
+  for (const meta of CONFIG_PLANES) {
+    assert.strictEqual(planOfSectionTitleLoose(meta.title), meta.id, `「${meta.title}」认不回 ${meta.id}`)
+    for (const t of Object.values(meta.vendorTitle ?? {})) {
+      if (t) assert.strictEqual(planOfSectionTitleLoose(t), meta.id, `厂商标题「${t}」认不回 ${meta.id}`)
+    }
+  }
+})
+
+test('AAA / 系统服务 / SNMPv3 归「其他配置」', () => {
+  assert.deepStrictEqual([...DEVICE_MGMT_PLANES].sort(), ['aaa', 'service', 'snmp'])
+  for (const title of ['AAA 与 SSH', '系统服务']) {
+    const s = splitConfigSections(golden).find((x) => x.title === title)
+    assert.ok(s, `golden 里应出现「${title}」`)
+    assert.strictEqual(s.group, 'other', `「${title}」是设备自身管理，应归其他配置`)
+  }
+})
+
+test('设备目录里每个平面都被分到某一组，没有漏网的', () => {
+  for (const meta of CONFIG_PLANES) {
+    const g = groupOfPlane(meta.id)
+    assert.ok(g === 'plane' || g === 'other', `${meta.id} 未分组`)
+  }
+  assert.strictEqual(groupOfPlane(undefined), 'other', '认不出的段应兜底到其他配置')
+})
+
+test('文件头与待补充清单都归「其他配置」', () => {
+  const secs = splitConfigSections(golden)
+  assert.strictEqual(secs[0].group, 'other')
+  assert.strictEqual(secs[0].plane, undefined)
+  const intent = createDefaultIntent({ hostname: 'dc-ASW-1.1', vendor: 'huawei', role: 'ASW', structure: 'triple-fused' })
+  const tail = splitConfigSections(generateSwitchDefaults(intent)).pop()
+  assert.strictEqual(tail?.title, '待补充清单')
+  assert.strictEqual(tail?.group, 'other')
+})
+
+test('段头尾部无空格的写法也认（链路模板的「管理地址（…）----」）', () => {
+  const text = ['# ---- 管理地址（网段/网关待补充，按实际管理网规划调整）----', '# interface MEth0/0/0'].join('\n')
+  const secs = splitConfigSections(text)
+  assert.strictEqual(secs.length, 1)
+  assert.strictEqual(secs[0].plane, 'mgmt')
+  assert.strictEqual(secs[0].group, 'plane')
+})
+
+section('标题识别兜底')
+
+test('认不出的段标题不丢弃，归「其他配置」并保留全文', () => {
+  const text = ['# ---- 厂商私货 ----', 'do something', '# ---- 管理平面 ----', 'ip route-static 0.0.0.0'].join('\n')
+  const secs = splitConfigSections(text)
+  assert.strictEqual(secs.length, 2)
+  assert.strictEqual(secs[0].title, '厂商私货')
+  assert.strictEqual(secs[0].group, 'other')
+  assert.ok(secs[0].text.includes('do something'))
+})
+
+test('链路模板的旧标题按前缀认到平面', () => {
+  assert.strictEqual(planOfSectionTitleLoose('VLAN'), 'vlan')
+  assert.strictEqual(planOfSectionTitleLoose('端口'), 'ports')
+  assert.strictEqual(planOfSectionTitleLoose('端口 1/0/1'), 'ports')
+  assert.strictEqual(planOfSectionTitleLoose('管理地址（网段/网关待补充，按实际管理网规划调整）'), 'mgmt')
+  assert.strictEqual(planOfSectionTitleLoose('收尾'), undefined)
+})
+
+test('空输入与无段头文本都不炸', () => {
+  assert.deepStrictEqual(splitConfigSections(''), [])
+  const plain = '# 生成失败：意图不合法'
+  const secs = splitConfigSections(plain)
+  assert.strictEqual(secs.length, 1)
+  assert.strictEqual(secs[0].title, '设备信息')
+  assert.strictEqual(secs[0].text, plain)
+})
+
+summary()

@@ -104,6 +104,14 @@ export {
   type PlaneComposition,
   type PlaneSkip,
 } from './config-planes'
+export {
+  DEVICE_MGMT_PLANES,
+  groupOfPlane,
+  planOfSectionTitleLoose,
+  splitConfigSections,
+  type ConfigSection,
+  type ConfigSectionGroup,
+} from './config-sections'
 export { CfgWriter, prefixToMask, hourOffset } from './writer'
 export { parseSwitchIntent, switchIntentTemplate, intentToYaml } from './intent-yaml'
 export {

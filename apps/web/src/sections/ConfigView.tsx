@@ -27,6 +27,7 @@ import {
   withBestPracticeDefaults,
 } from '@rdesign/core'
 import SwitchBatchPanel from './SwitchBatchPanel'
+import ConfigSections from './ConfigSections'
 import { downloadFile } from '@/lib/export'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -189,9 +190,7 @@ function SwitchDefaultsPanel({ project }: { project: Project }) {
               ? `生成结果${missing.length > 0 ? ` · 待补充 ${missing.length} 项（见文末清单）` : ' · 无待补充项'}`
               : '生成结果（意图有错误时不生成）'}
           </span>
-          <pre className="form-card form-card--config min-h-0 flex-1 overflow-auto p-3 font-mono text-[11px] leading-relaxed text-slate-700">
-            {generated ?? '# 先修正左侧意图文件的错误'}
-          </pre>
+          <ConfigSections text={generated ?? ''} emptyHint="# 先修正左侧意图文件的错误" nav="top" />
         </div>
       </div>
     </div>
@@ -289,9 +288,7 @@ export default function ConfigView({ project }: { project: Project }) {
               ? `模板：${profileLabel} · 生成内容含「待补充」项（掩码、Eth-Trunk、路由等），刷入前请人工核对`
               : '当前设备没有链路/端口配置模板，下方说明该厂商已支持的能力层级'}
           </p>
-          <pre className="form-card form-card--config flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed text-slate-700">
-            {generated?.text}
-          </pre>
+          <ConfigSections text={generated?.text ?? ''} />
         </>
       )}
     </div>
