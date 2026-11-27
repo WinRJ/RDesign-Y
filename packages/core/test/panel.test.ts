@@ -151,6 +151,36 @@ test('面板内的端口不误报', () => {
   assert.deepStrictEqual(validatePortPlan(i), [])
 })
 
+test('聚合口成员口留空时报“成员口为空”，不报成端口冲突', () => {
+  // 之前空串会被当成一个叫「」的端口参与重复判断，得到
+  // 「端口  同时用于聚合口 5和聚合口 6」——看不出问题在哪，还会被当成端口冲突去查
+  const i = intent({
+    ports: {
+      bundles: [
+        { trunkId: 5, memberPorts: [''] },
+        { trunkId: 6, memberPorts: [''] },
+      ],
+    },
+  })
+  const problems = validatePortPlan(i)
+  assert.ok(problems.some((p) => p.includes('聚合口 5 的成员口为空')), `应报成员口为空，实际：${problems.join(' | ')}`)
+  assert.ok(problems.some((p) => p.includes('聚合口 6 的成员口为空')))
+  assert.ok(!problems.some((p) => p.includes('端口  同时用于')), '空端口名不该参与重复判断')
+})
+
+test('同一端口出现在两个聚合口仍报冲突（原有行为不变）', () => {
+  const i = intent({
+    ports: {
+      bundles: [
+        { trunkId: 2, memberPorts: ['25GE1/0/1'] },
+        { trunkId: 4, memberPorts: ['25GE1/0/1'] },
+      ],
+    },
+  })
+  const problems = validatePortPlan(i)
+  assert.ok(problems.some((p) => p.includes('端口 25GE1/0/1 同时用于聚合口 2和聚合口 4')), problems.join(' | '))
+})
+
 test('未收录型号不做面板校验', () => {
   const i = intent({
     model: 'CE6866',

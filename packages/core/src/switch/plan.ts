@@ -255,9 +255,19 @@ export function validatePortPlan(intent: SwitchIntent): string[] {
   const problems: string[] = []
   const usages = new Map<string, string>()
   for (const port of usedPhysicalPorts(intent)) {
+    // 空成员口单独报（见下面的 bundles 检查）：让它参与重复判断只会得到
+    // 「端口  同时用于聚合口 5和聚合口 6」这种看不出问题在哪的消息
+    if (!String(port.name ?? '').trim()) continue
     const previous = usages.get(port.name)
     if (previous && previous !== port.usage) problems.push(`端口 ${port.name} 同时用于${previous}和${port.usage}`)
     else usages.set(port.name, port.usage)
+  }
+  // 聚合口成员列表里混进空串：生成出来是「trunkport 」这种半截命令，
+  // 报“端口名重复”会把人引向端口冲突，而不是“这里根本没填”
+  for (const b of intent.ports?.bundles ?? []) {
+    if ((b.memberPorts ?? []).some((p) => !String(p ?? '').trim())) {
+      problems.push(`聚合口 ${b.trunkId} 的成员口为空：补端口名，或把这条聚合口删掉`)
+    }
   }
   for (const port of intent.ports?.unusedPorts ?? []) {
     const usage = usages.get(port)
@@ -277,6 +287,7 @@ export function validatePortPlan(intent: SwitchIntent): string[] {
       ),
     ]
     for (const port of physical) {
+      if (!String(port.name ?? '').trim()) continue
       if (!known.has(port.name)) {
         problems.push(`端口 ${port.name}（${port.usage}）不在 ${resolved.panel.model} 的面板上（${resolved.panel.groups.map((g) => `${g.count}×${g.speed}`).join(' + ')}）`)
       }

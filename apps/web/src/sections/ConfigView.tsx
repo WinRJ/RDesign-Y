@@ -83,14 +83,34 @@ function DeviceConfigPanel({ project }: { project: Project }) {
   const errors = parsed?.issues.filter((i) => i.level === 'error') ?? []
   const warnings = parsed?.issues.filter((i) => i.level === 'warn') ?? []
 
-  const generated = useMemo(() => {
-    if (!parsed?.intent || errors.length > 0) return null
+  /**
+   * 生成结果与生成异常分开。
+   *
+   * 以前异常被拼成 `# 生成失败：…` 塞进配置正文——而正文是 `<pre>`（不折行），
+   * 一条十几项的端口冲突就变成一整行横着拉到底、右边全被裁掉，根本没法读。
+   * 异常属于错误信息，应该在错误区按条显示。
+   */
+  const result = useMemo((): { text: string | null; error: string | null } => {
+    if (!parsed?.intent || errors.length > 0) return { text: null, error: null }
     try {
-      return generateSwitchDefaults(withBestPracticeDefaults(parsed.intent))
+      return { text: generateSwitchDefaults(withBestPracticeDefaults(parsed.intent)), error: null }
     } catch (err) {
-      return `# 生成失败：${(err as Error).message}`
+      return { text: null, error: (err as Error).message }
     }
   }, [parsed?.intent, errors.length])
+  const generated = result.text
+
+  /**
+   * 错误逐条拆开：生成的校验消息用 `；` 串起十几项冲突，整条显示等于没显示。
+   * 拆开之后每行一个具体端口，配合 `break-words` 自动折行。
+   */
+  const errorLines = useMemo(() => {
+    const split = (msg: string): string[] => msg.split('；').map((s) => s.trim()).filter(Boolean)
+    const out: string[] = []
+    for (const e of errors) out.push(...split(e.message))
+    if (result.error) out.push(...split(result.error))
+    return out
+  }, [errors, result.error])
 
   const missing = useMemo(
     () => (parsed?.intent && errors.length === 0 ? collectMissing(withBestPracticeDefaults(parsed.intent)) : []),
@@ -239,7 +259,7 @@ function DeviceConfigPanel({ project }: { project: Project }) {
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-muted-foreground font-mono text-[11px]">
               {device?.name ?? currentName}
-              {generated ? ` · 必备待补 ${missing.length} 项` : ' · 意图有错误，未生成'}
+              {generated ? ` · 必备待补 ${missing.length} 项` : result.error ? ' · 生成失败，原因见下' : ' · 意图有错误，未生成'}
             </span>
             {/* 窄主区（左栏展开 + 设备名占位）下 5 个按钮会溢出被裁，允许换行而不是隐藏 */}
             <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
@@ -279,11 +299,22 @@ function DeviceConfigPanel({ project }: { project: Project }) {
             </div>
           </div>
 
-          {(errors.length > 0 || warnings.length > 0) && (
-            <div className="form-card form-card--config max-h-24 space-y-0.5 overflow-auto p-2 font-mono text-[11px]">
-              {errors.map((e, i) => (
-                <p key={`e${i}`} className="text-red-600">
-                  错误：{e.message}
+          {(errorLines.length > 0 || warnings.length > 0) && (
+            <div
+              className={`form-card form-card--config space-y-0.5 overflow-auto p-2 font-mono text-[11px] ${
+                // 生成失败时这里就是全部内容，让它占满剩余高度；只是解析告警时收在 160px 内，
+                // 别把配置正文挤走
+                result.error ? 'min-h-[220px] flex-1' : 'max-h-40'
+              }`}
+            >
+              {errorLines.length > 0 && (
+                <p className="text-red-600">
+                  生成失败，共 {errorLines.length} 项（逐条列出，按提示改完再生成）：
+                </p>
+              )}
+              {errorLines.map((line, i) => (
+                <p key={`e${i}`} className="break-words whitespace-pre-wrap pl-2 text-red-600">
+                  · {line}
                 </p>
               ))}
               {/* 警告默认折叠：命名规范这类提示不影响生成，却要占掉两行高度，
@@ -306,7 +337,15 @@ function DeviceConfigPanel({ project }: { project: Project }) {
             </div>
           )}
 
-          <ConfigSections text={generated ?? ''} emptyHint="# 先修正意图里的错误" nav="top" softWrap={softWrap} />
+          {/* 生成失败时没有配置可看，错误块已经占满这块，不再渲染空的配置区 */}
+          {!result.error && (
+            <ConfigSections
+              text={generated ?? ''}
+              emptyHint="# 先修正意图里的错误"
+              nav="top"
+              softWrap={softWrap}
+            />
+          )}
         </section>
       </div>
     </div>
