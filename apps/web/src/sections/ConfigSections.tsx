@@ -1,33 +1,60 @@
-// 配置分段展示：按「配置平面 / 其他配置」列段，一次只看一段
+// 配置展示：整份配置连续呈现，平面目录常显，点击平面名跳到对应段落
 //
-// 为什么不用折叠面板把所有段摊开：一份整机配置 8~11 段、四百多行，全展开等于没分，
-// 而且滚动时永远不知道该段属于哪个平面。分段导航同时回答了「这台设备到底覆盖了哪几段」。
-//
-// 分段来自 core 的 `splitConfigSections`，它只切分不改字：显示内容逐字等于
-// 下载/粘贴到设备的内容。这里不做任何 trim、重排或高亮替换。
+// 三个决定：
+// 1) **默认给整份，不切段**。一次只看一段会让人以为每段是独立文件——核对「上一段结尾与下一段开头
+//    是否衔接」时还要来回切。切段只用来「跳」，不用来「藏」。
+// 2) **目录列平面全集**（`buildConfigOutline`），不列「这份文本里出现了哪几段」。跳过的平面必须
+//    可见并标成未生成，否则读者分不清「路由平面是空的」和「这台设备根本没做路由」。
+// 3) **定位靠滚动，不靠重新渲染某一段**：正文始终是同一份 DOM，点击只改 scrollTop。
+//    这样「看到的」与「复制的」不可能变成两份文本——切分本身不改字，滚动更不会。
 //
 // 两种导航形态，按可用宽度选：
-//   · side —— 左侧竖列。链路配置通道独占整行宽度，一列能列出全部段，最直观；
-//   · top  —— 顶部下拉。设备级默认配置与批量通道是「表单 + 结果」双列，结果列本就只有两百多像素，
-//             再让竖列占去 176px 会把文本挤成一条缝（实测只剩约 90px），所以改成下拉，
-//             版本不占宽度且分组（配置平面 / 其他配置）照样可见。
+//   · side —— 左侧竖列。链路配置通道独占整行宽度，一列能列出全部平面，最直观；
+//   · top  —— 顶部 chips。设备级默认配置与批量通道是「表单 + 结果」双列，结果列只有两百多像素，
+//             竖列再占 176px 会把文本挤成一条缝（实测只剩约 90px）；chips 换行后限高滚动，
+//             照样把全部平面名摊开。
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
-import { CONFIG_PLANE_LABEL, splitConfigSections, type ConfigSection } from '@rdesign/core'
+import {
+  CONFIG_HEAD_TITLE,
+  CONFIG_MISSING_TITLE,
+  buildConfigOutline,
+  splitConfigSections,
+  type ConfigOutlineEntry,
+  type ConfigSection,
+} from '@rdesign/core'
 import { Button } from '@/components/ui/button'
 
-const ALL = '__all__'
+/** 「整份配置」不是段，用 null 表示根节点，与平面 key 不冲突 */
 
-const itemClass = (on: boolean) =>
+const itemClass = (on: boolean, present: boolean) =>
   `flex w-full items-center gap-2 rounded px-2 py-1 text-left font-mono text-[11px] ${
-    on ? 'bg-slate-700 text-white' : 'text-slate-700 hover:bg-slate-100'
+    on
+      ? 'bg-slate-700 text-white'
+      : present
+        ? 'text-slate-700 hover:bg-slate-100'
+        : 'cursor-not-allowed text-slate-400'
   }`
 
 const groupLabelClass = 'text-muted-foreground px-1 pt-1.5 pb-0.5 font-mono text-[10px] tracking-wide'
 
-/** 导航用平面短名：链路模板的标题带着「（网段/网关待补充…）」这类说明，窄栏里必然截断 */
-const labelOf = (s: ConfigSection) => (s.plane ? CONFIG_PLANE_LABEL[s.plane] : s.title)
+const chipClass = (on: boolean, present: boolean) =>
+  `rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+    on
+      ? 'border-slate-700 bg-slate-700 text-white'
+      : present
+        ? 'border-[rgb(203_221_247)] bg-white text-slate-700 hover:bg-slate-100'
+        : 'cursor-not-allowed border-dashed border-slate-300 text-slate-400'
+  }`
+
+/** 段 → 目录 key：与 `buildConfigOutline` 的命名保持一致，滚动时才能反查高亮项 */
+function keyOfSection(s: ConfigSection): string {
+  if (s.plane) return s.plane
+  if (s.title === CONFIG_HEAD_TITLE) return 'head'
+  if (s.title === CONFIG_MISSING_TITLE) return 'missing'
+  return `title:${s.title}`
+}
 
 export default function ConfigSections({
   text,
@@ -39,10 +66,85 @@ export default function ConfigSections({
   nav?: 'side' | 'top'
 }) {
   const sections = useMemo(() => splitConfigSections(text), [text])
+  const outline = useMemo(() => buildConfigOutline(sections), [sections])
   const [active, setActive] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<'all' | 'one' | null>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const rafRef = useRef(0)
+  /** 点击跳转期间锁住滚动高亮：平滑滚动会经过中间段落，不锁的话高亮会先跳到隔壁再回来 */
+  const lockUntil = useRef(0)
+
+  /** 正文分块：每段一个 pre，块间不加任何间距，视觉上是连续的一份文件 */
+  const blocks = useMemo(() => {
+    if (sections.length === 0) return []
+    const parts = sections.map((s) => s.text)
+    const norm = text.replace(/\r\n/g, '\n')
+    const joined = parts.join('\n')
+    if (joined !== norm && norm.startsWith(joined)) {
+      // 切分只会在末尾丢掉纯空段（`lines === 0` 被过滤）。补回来，保证显示逐字等于原文
+      parts[parts.length - 1] += norm.slice(joined.length)
+    }
+    return parts
+  }, [sections, text])
+
+  useEffect(() => () => cancelAnimationFrame(rafRef.current), [])
 
   const total = text.split('\n').filter((l) => l.trim() !== '').length
+  const planes = outline.filter((e) => e.group === 'plane')
+  const others = outline.filter((e) => e.group === 'other')
+  const current = active ? (outline.find((e) => e.key === active && e.present) ?? null) : null
+  const currentSection = current ? sections[current.index] : null
+
+  const jump = (entry: ConfigOutlineEntry | null) => {
+    const el = scrollRef.current
+    if (!el) return
+    if (!entry) {
+      lockUntil.current = Date.now() + 150
+      setActive(null)
+      el.scrollTo({ top: 0 })
+      return
+    }
+    if (!entry.present || entry.index < 0) return
+    const node = el.querySelector<HTMLElement>(`[data-idx="${entry.index}"]`)
+    if (!node) return
+    // 用 rect 差算绝对位置：`offsetTop` 相对的是容器 padding box，直接用会让段头
+    // 停在视口 28px 处（少算 padding + 预留空白），看着像是「跳到了上一段的尾巴」
+    const offset = node.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 16
+    // 用瞬时滚动而不是 smooth：正文动辄四千像素，平滑滚动要滑一两秒，
+    // 点击后既不跟手，也会让「是否跳到位」变得难判断
+    lockUntil.current = Date.now() + 150
+    setActive(entry.key)
+    el.scrollTo({ top: Math.max(0, offset) })
+  }
+
+  // 滚动时高亮跟随：找最后一个「段首已越过顶部」的段。只在跨段时 setState，
+  // 一屏滚动最多十几次，不会因每帧重渲染把四百多行 DOM 拖慢。
+  const onScroll = () => {
+    if (rafRef.current !== 0) return
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = 0
+      const el = scrollRef.current
+      if (!el) return
+      if (Date.now() < lockUntil.current) return
+      if (el.scrollTop < 4) {
+        setActive(null)
+        return
+      }
+      const top = el.scrollTop + 16
+      let hit: string | null = null
+      for (const node of el.querySelectorAll<HTMLElement>('[data-idx]')) {
+        if (node.offsetTop <= top) hit = node.dataset.key ?? null
+      }
+      setActive(hit)
+    })
+  }
+
+  const copy = async () => {
+    const payload = currentSection ? currentSection.text : text
+    await navigator.clipboard.writeText(payload)
+    setCopied(currentSection ? 'one' : 'all')
+    setTimeout(() => setCopied(null), 1500)
+  }
 
   if (!text.trim()) {
     return (
@@ -52,102 +154,123 @@ export default function ConfigSections({
     )
   }
 
-  const planes = sections.filter((s) => s.group === 'plane')
-  const others = sections.filter((s) => s.group === 'other')
-  // 默认不选「整份」：进来就想按平面看，摊开全文等于回到改之前
-  const current = active === ALL ? null : (sections.find((s) => s.title === active) ?? planes[0] ?? sections[0])
-
-  const copy = async () => {
-    await navigator.clipboard.writeText(current ? current.text : text)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
-  }
-
+  const copyLabel = currentSection ? '复制此平面' : '复制整份'
   const copyButton = (
     <Button variant="ghost" size="sm" className="h-6 shrink-0 gap-1 px-1.5 font-mono text-[11px]" onClick={copy}>
       {copied ? <Check className="h-3 w-3 text-green-600" /> : <Copy className="h-3 w-3" />}
-      {copied ? '已复制' : '复制本段'}
+      {copied ? '已复制' : copyLabel}
     </Button>
   )
 
+  const header = (
+    <div className="flex shrink-0 items-center gap-2">
+      <span className="font-mono text-[11px] text-slate-700">{current ? current.label : '整份配置'}</span>
+      <span className="text-muted-foreground font-mono text-[10px]">
+        {current ? `${current.lines} 行` : `${total} 行`}
+      </span>
+      <div className="ml-auto">{copyButton}</div>
+    </div>
+  )
+
   const body = (
-    <pre className="form-card form-card--config min-h-0 flex-1 overflow-auto p-3 font-mono text-[11px] leading-relaxed text-slate-700">
-      {current ? current.text : text}
-    </pre>
+    <div
+      ref={scrollRef}
+      onScroll={onScroll}
+      className="form-card form-card--config relative min-h-0 flex-1 overflow-auto p-3"
+    >
+      {blocks.map((t, i) => (
+        <pre
+          key={i}
+          data-idx={i}
+          data-key={keyOfSection(sections[i])}
+          className="m-0 font-mono text-[11px] leading-relaxed text-slate-700"
+        >
+          {t}
+        </pre>
+      ))}
+    </div>
   )
 
   if (nav === 'top') {
+    const chip = (entry: ConfigOutlineEntry) => (
+      <button
+        key={entry.key}
+        type="button"
+        className={chipClass(active === entry.key, entry.present)}
+        disabled={!entry.present}
+        title={entry.present ? entry.label : `${entry.label}：本机未生成该段`}
+        onClick={() => jump(entry)}
+      >
+        {entry.label}
+      </button>
+    )
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-1">
-        <div className="flex items-center gap-2">
-          <select
-            className="border-input h-7 min-w-0 flex-1 rounded-md border bg-white px-1.5 font-mono text-[11px] text-slate-700"
-            value={active === ALL ? ALL : (current?.title ?? '')}
-            onChange={(e) => setActive(e.target.value)}
-            title="按配置平面切换要看的段落"
+        <div
+          data-outline="chips"
+          className="flex max-h-[45vh] shrink-0 flex-wrap items-center gap-1 overflow-y-auto rounded-md border border-[rgb(203_221_247)] bg-white/70 p-1.5"
+        >
+          <button
+            type="button"
+            className={chipClass(active === null, true)}
+            title="回到整份配置开头"
+            onClick={() => jump(null)}
           >
-            <option value={ALL}>整份配置（{total} 行）</option>
-            {planes.length > 0 && (
-              <optgroup label="配置平面">
-                {planes.map((s) => (
-                  <option key={s.title} value={s.title}>
-                    {labelOf(s)}（{s.lines} 行）
-                  </option>
-                ))}
-              </optgroup>
-            )}
-            {others.length > 0 && (
-              <optgroup label="其他配置">
-                {others.map((s) => (
-                  <option key={s.title} value={s.title}>
-                    {labelOf(s)}（{s.lines} 行）
-                  </option>
-                ))}
-              </optgroup>
-            )}
-          </select>
-          {copyButton}
+            整份配置
+          </button>
+          {planes.map(chip)}
+          <span className="mx-0.5 h-3 w-px shrink-0 bg-[rgb(203_221_247)]" aria-hidden />
+          {others.map(chip)}
         </div>
+        {header}
         {body}
       </div>
     )
   }
 
-  const renderItem = (s: ConfigSection, on: boolean, onClick: () => void) => (
-    <button key={s.title} type="button" title={s.title} className={itemClass(on)} onClick={onClick}>
-      <span className="truncate">{labelOf(s)}</span>
-      <span className={`ml-auto shrink-0 text-[10px] ${on ? 'text-white/60' : 'text-muted-foreground/70'}`}>
-        {s.lines}
+  const item = (entry: ConfigOutlineEntry) => (
+    <button
+      key={entry.key}
+      type="button"
+      title={entry.present ? entry.label : `${entry.label}：本机未生成该段`}
+      className={itemClass(active === entry.key, entry.present)}
+      disabled={!entry.present}
+      onClick={() => jump(entry)}
+    >
+      <span className="truncate">{entry.label}</span>
+      <span
+        className={`ml-auto shrink-0 text-[10px] ${
+          active === entry.key ? 'text-white/60' : entry.present ? 'text-muted-foreground/70' : 'text-slate-300'
+        }`}
+      >
+        {entry.present ? entry.lines : '—'}
       </span>
     </button>
   )
 
   return (
     <div className="flex min-h-0 flex-1 gap-2">
-      <nav className="flex w-44 shrink-0 flex-col gap-0.5 overflow-auto rounded-md border border-[rgb(203_221_247)] bg-white/70 p-2">
-        {renderItem({ title: '整份配置', group: 'other', text, lines: total }, active === ALL, () => setActive(ALL))}
-        {planes.length > 0 && (
-          <>
-            <p className={groupLabelClass}>配置平面</p>
-            {planes.map((s) => renderItem(s, current?.title === s.title, () => setActive(s.title)))}
-          </>
-        )}
-        {others.length > 0 && (
-          <>
-            <p className={groupLabelClass}>其他配置</p>
-            {others.map((s) => renderItem(s, current?.title === s.title, () => setActive(s.title)))}
-          </>
-        )}
+      <nav
+        data-outline="side"
+        className="flex w-44 shrink-0 flex-col gap-0.5 overflow-auto rounded-md border border-[rgb(203_221_247)] bg-white/70 p-2"
+      >
+        <button
+          type="button"
+          className={itemClass(active === null, true)}
+          title="回到整份配置开头"
+          onClick={() => jump(null)}
+        >
+          <span className="truncate font-semibold">整份配置</span>
+          <span className="ml-auto shrink-0 text-[10px] text-muted-foreground/70">{total}</span>
+        </button>
+        <p className={groupLabelClass}>配置平面</p>
+        {planes.map(item)}
+        <p className={groupLabelClass}>其他配置</p>
+        {others.map(item)}
       </nav>
 
       <div className="flex min-h-0 flex-1 flex-col gap-1">
-        <div className="flex items-center gap-2">
-          <span className="font-mono text-[11px] text-slate-700">{current ? labelOf(current) : '整份配置'}</span>
-          <span className="text-muted-foreground font-mono text-[10px]">
-            {current ? `${current.lines} 行` : `${total} 行`}
-          </span>
-          <div className="ml-auto">{copyButton}</div>
-        </div>
+        {header}
         {body}
       </div>
     </div>

@@ -105,10 +105,14 @@ export {
   type PlaneSkip,
 } from './config-planes'
 export {
+  CONFIG_HEAD_TITLE,
+  CONFIG_MISSING_TITLE,
   DEVICE_MGMT_PLANES,
+  buildConfigOutline,
   groupOfPlane,
   planOfSectionTitleLoose,
   splitConfigSections,
+  type ConfigOutlineEntry,
   type ConfigSection,
   type ConfigSectionGroup,
 } from './config-sections'
