@@ -453,6 +453,7 @@ npm run cli -- validate examples/sample.yaml
 npm run cli -- topo     examples/sample.yaml -o topo.svg
 npm run cli -- rack     examples/sample.yaml -o 上架图.xlsx
 npm run cli -- links    examples/sample.yaml -o 连线表.xlsx
+npm run cli -- ports    examples/sample.yaml -o 端口表.xlsx
 npm run cli -- config   examples/sample.yaml --device SW-ACC-01
 npm run cli -- export-yaml examples/sample.yaml -o 规范化.yaml
 npm run cli -- import-template networks            # 打印网段列映射模板（按实际表改列号）
@@ -1385,7 +1386,10 @@ Web 顶栏「端口」按钮导的是同一个渲染器（`renderers/port-usage.
 | 工作区（2026-11-26 连线表右侧表单按交换机分组） | 连线表页签的右侧编辑面板从「按链路平铺」改为「每台交换机一个一级菜单」：新增 `core/src/renderers/lld.ts` 的 `buildSwitchWiringRows(project, switchId)`，与 `buildSwitchWiring` 共用行序与方向判定，本端端口 / 对端设备 / 对端端口三列逐格同源；派生上联只读（带 `derived` 标记，入口指向设备卡「上联交换机」，避免改了被下次派生覆盖），手工链路行内可改本端端口 / 对端 / 介质 / 长度 / VLAN / 说明并删。RJ 2026-11-26 再定：不做「下拉选一台」的单选，**所有交换机都作为可折叠一级菜单列出**（菜单名即交换机名，角色/机柜/U位/条数放展开后首行 meta），每台各自可折叠、各自可添加，与中间表每台一节的展示完全对齐。选这条而不做「中间表行内编辑」：中间表是交付视图，要打印、要 `overflow-x-auto`、要对齐 LLD 列，把 input 塞进单元格会破坏列宽与排版。`switch-wiring.test.ts` +6 项（表单与表逐格同源、方向判定、两端各一次、派生标记、非交换机无行、悬空链路），core 31 文件 531 条（§6.3.2、§9.1、§9.2、§12.22） |
 | 工作区（2026-11-26 VLAN 限制 1-4094 与一级菜单字号） | ① **VLAN 一律 1-4094 且生成侧过滤**：`validateProject` 补对设备声明 `vlans` 的逐项校验（此前只校验链路与网段，设备 vlans 漏了——这是 RJ 实测「负数进配置」的缺口）；配置生成三层兜底：链路配置 `vendors/huawei.ts` 的 `vlanSet` 与 access VLAN、设备级默认配置 `switch/generators` 五家（huawei / h3c / maipu / ruijie / zte）的 vlan 列表、`switch/plan.ts` 的 `allowVlans` 与 `pvid`，全部 `isValidVlanId` 过滤，绝不出「vlan -1」；批量规划 `SwitchBatchPanel` 的 VLAN ID 输入框补范围校验（输 -1 拦下并说原因）。② **一级菜单字号**：连线表右侧交换机一级菜单标题从 11px 加大到 14px（`text-sm`），`Section` 加可选 `titleClassName`（缺省仍 11px，不影响其他分区）。`limits.test.ts` +1、`golden.test.ts` +1、`planes.test.ts` +1，core 31 文件 534 条（§6.2、§6.3.2、§12.23） |
 | 工作区（2026-11-26 边界与越界系统排查） | 继 VLAN 1-4094 后系统排查所有用户可填数值字段，扫出三处三层防线缺失并补齐。① **OSPF 互联 VLAN**（`routing.ospf.interlinkVlan`）此前三层全缺：批量面板输入框不校验、intent 校验只判类型不判范围、五厂商生成器原样输出，填 99999 会一路拼出「interface Vlanif99999」非法命令——`SwitchBatchPanel` 补录入校验、`intent-yaml.ts` 补范围 error、`batch.ts` 的 `validatePlanShape` 补 error、`switch/generators` 五家改用 `isValidVlanId` 判定（越界走未提供分支）。② **VLAN-IF 网关 MTU**（`vlans[].mtu`）三层全缺：`limits.ts` 新增 `MIN_MTU=1500` / `MAX_MTU=65535` / `isValidMtu`、`intent-yaml.ts` 补 error、`switch/gateway.ts` 的 `planGateways` 兜底过滤非法 mtu（一处覆盖五厂商）、`SwitchBatchPanel` 补录入校验。③ **拓扑拖拽坐标**（`Device.pos`）三层全缺：`validateProject` 报非有限数 error、`layout.ts` 渲染兜底把非法 pos 退回自动布局。`planes.test.ts` +2、`limits.test.ts` +1，core 31 文件 537 条（§6.2、§12.24） |
+| 工作区（2026-11-27 型号半封闭枚举） | 厂商/型号从「输入即用」改为**半封闭枚举**：`catalog.ts` 定为唯一真源，新增 `isVendorListed` / `isModelListed` / `unlistedDevices` / `unlistedNoteOf`（大小写与空白归一），`DeviceVendorOption` 加 `aliases`（联想开天→联想 / 华三→新华三 / UNIS→紫光恒越）。目录补齐信创三家——中科曙光 X740-H30 / X785-G30、紫光恒越 5 款服务器 + 1 款交换机、融智通 3 款交换机 + 1 款路由器，并修「联想开天 KR744h G3-s」规格永远查不到的缺陷（别名归一不上）。Excel 模板隐藏页 `_枚举` 由 catalog 生成，类型/厂商/角色/型号四列警告式下拉，型号用 `INDIRECT` 按同行厂商级联；导入对目录外型号 warn 点名；LLD 服务器表 / 网络设备表末列写「型号未收录」；Web 未收录时卡片琥珀色警示 + 一个「申报未收录型号」项。目录外厂商/型号只 warn 不 error——采购新型号是常态，硬拒会让整张导入表作废。`catalog.test.ts` +7、`import-workbook.test.ts` +8、`lld.test.ts` +2（§12.9、设计 §6.10、`docs/枚举与默认值清单.md` §0） |
+| 工作区（2026-11-27 端口使用与余量表） | 新增 `core/src/renderers/port-usage.ts`（`buildPortUsage` / `renderPortUsageXlsx`）：按交换机列出每个物理端口的状态——已用（对端设备 / 端口 / VLAN / 介质）、未用（面板剩余，按意图反映是否 shutdown）、未核对（型号面板未收录，只给一行，不编端口名）。已用 = 真实链路（`effectiveLinks`）+ 意图逻辑占用（M-LAG peer-link / 心跳 / 聚合 / 三层互联），只算真实链路会得出「接了 M-LAG 却说口是空的」。CLI `rdesign ports <yaml> [-o 端口表.xlsx]`，Web 顶栏「端口」按钮同源。独立成表而不并进 LLD：LLD 接线表按甲方模板定死两张，端口余量是上线前自检、交付时机也不同。`port-usage.test.ts` 6 项（§6.5、§12.25） |
 | 工作区（2026-11-27 新建项目默认层级） | 新建项目预置 `Region0` → `AZ0`（id `region-0` / `az-0`）：原先叫「默认 Region」/「默认 AZ」，中文占位名进不了 LLD 的 `<Region>-AZ<序号>` 命名规范，导出前必须逐个改。默认层级收口到 `core/src/site.ts` 的 `defaultSite()` 与 `DEFAULT_REGION_ID` / `DEFAULT_AZ_ID`，Web 的新建与旧数据迁移共用一份，避免两处 id 漂移；迁移时「已有 Region 但缺 AZ」只把 AZ 挂到第一个 Region，不额外造 `Region0`。只补层级，不补机房与机柜（房间号与 U 数是项目事实）。`site.test.ts` +4（含「默认值自己要通过校验」「两次调用不共享引用」） |
+| 工作区（2026-11-27 创建项目入口上移） | 左侧「创建项目」按钮从项目列表底部移到列表**滚动区之外**的上方：项目多时不用滚到底部找入口，滚动长列表时按钮也固定停在原位。放滚动区里会被一起滚走，等于换个位置继续隐蔽。样式仍用原虚线按钮，不改视觉语言。`apps/web/src/pages/Home.tsx`，无新增单测（CDP 实测按钮 rect 与点击）（§7.2、§9.2） |
 
 ---
 
@@ -1500,6 +1504,10 @@ Web 顶栏「端口」按钮导的是同一个渲染器（`renderers/port-usage.
     其余低优先缺口（`trunkId` / `mlagId` / `domainId` / `bgp.as` / `vtyRange` 等设备内部编号无范围）本轮未动：
     只产出非法命令不会拖死页面，按需后续评估。
 
+25. **端口余量表依赖型号面板，面板未收录就只报「未核对」**（2026-11-27，§6.5）：未用口 = 型号面板端口全集 − 已用口，面板查不到（`resolvePanel` 失败：迈普 / 锐捷 / 中兴整家，以及华为、H3C 的插卡机框）时**不猜端口名**，只给一行「面板未收录，未核对」。已用口有两个来源：真实链路（`effectiveLinks`）与意图逻辑占用（M-LAG peer-link / 心跳 / 聚合 / 三层互联）；后者不算的话，上了 M-LAG 的交换机会显示一整套空口。代价：意图是规划态，设备上实际配置没落地时这张表会偏乐观，交付前仍需按现场核一遍。按端口速率推算光模块与板卡的 BOM 仍搁置（REQ-103）。
+
+26. **Excel 模板的型号级联下拉只在 XML 层验证过**（2026-11-27，§12.9）：型号列用 `INDIRECT("R_M_S"&MATCH($I2,R_VENDOR_S,0))` 按同行厂商级联（行号必须相对，写成绝对行号会让整列都去读第 2 行厂商）。已验证的是文件结构：每列一条 `dataValidation` 且无重叠区、`_枚举` 页 `state=hidden`、30 条命名区域齐全。**没有在真实 Excel / WPS 里打开点过下拉**。若某版本不认指向隐藏页命名区域的 `INDIRECT`，表现是下拉为空但仍可手输（验证样式为警告，不阻断录入），模板不会因此作废。首次实际下发模板时确认一次；真不可用的退路是把型号列改成单列长列表（丢掉按厂商过滤，但至少不是空的）。
+
 ---
 
 ## 13. 后续路线图
@@ -1531,6 +1539,9 @@ Web 顶栏「端口」按钮导的是同一个渲染器（`renderers/port-usage.
       `ssh.vtyRange` 等目前在 `limits.ts` 无范围常量、三层都缺。只产出非法命令、不会拖死页面（不像 U 数 / VLAN
       逐格渲染），优先级低于 REQ-094 / REQ-095 已修字段，按需补三层防线（思路同一：为每个编号定物理范围常量并从
       `limits.ts` 取）。
+- ⏸ **BOM 到板卡级暂缓 —— RJ 2026-11-27 定调「可以先搁置，这个后续再细化」（REQ-103）**
+  范围：按端口速率算光模块（每条链路两端各一个，DAC / 铜缆不算）、按槽位算板卡与子卡，合成可下单的 BOM。
+  搁置原因：`model-specs.ts` 只有端口分组（速率 × 数量），没有槽位与板卡规格，算不准必然多报或漏报一批模块，比不做更坏。前置数据（REQ-100 端口使用与余量表）已就绪，细化时直接消费，不另建模型。
 
 ### v2 环境配置检查域
 
