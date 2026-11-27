@@ -5,7 +5,8 @@
 // 换台机器沿用旧比例反而会挤坏布局。
 //
 // 这里只做三件事：① 持有多项目状态（useProject）；② 按菜单项切换视图；
-// ③ 顶栏的项目级操作（导入/保存/下载/重置示例）；创建与删除项目在左侧菜单里，跟项目列表放在一起。
+// ③ 顶栏的项目级操作（下载模板 / 上传模板 / LLD / 下载 YAML / 上传 YAML / 保存配置 / 重置示例）；
+// 创建与删除项目在左侧菜单里，跟项目列表放在一起。
 // 任何规划数据的计算都不在这里——渲染与校验一律调 @rdesign/core，
 // 否则网页算一套、CLI 算一套，交出去的图与脚本会对不上。
 
@@ -273,7 +274,9 @@ export default function Home() {
       <header className="bg-tech-header flex h-12 shrink-0 items-center gap-3 px-4 text-white">
         <div className="flex shrink-0 items-center gap-2">
           <Network className="h-4 w-4 text-white" />
-          <h1 className="font-mono text-sm font-semibold tracking-wide">RDesign 云平台交付规划系统</h1>
+          {/* 窄窗口只留「RDesign」：七个动作的文案加起来约 620px，全称标题会把
+              最右边的「重置示例」挤出可视区（900px 下实测溢出 22px） */}
+          <h1 className="font-mono text-sm font-semibold tracking-wide">RDesign<span className="hidden lg:inline"> 云平台交付规划系统</span></h1>
         </div>
         {/* 只作上下文提示：现在改的是哪个项目。长名截断，不挤右侧按钮 */}
         <span className="max-w-[16rem] truncate font-mono text-xs text-white/70" title={project.name}>
@@ -292,15 +295,20 @@ export default function Home() {
           <Button variant="ghost" size="sm" title="导出 LLD（含上架图、接线表、设备信息）" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={onExportLld}>
             <Download className="h-3.5 w-3.5" /> LLD
           </Button>
-          <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={() => fileRef.current?.click()}>
-            <Upload className="h-3.5 w-3.5" /> YAML
-          </Button>
-          <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={handleSave}>
-            <Save className="h-3.5 w-3.5" /> {saved ? '已保存' : '保存配置'}
-          </Button>
-          <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white"
+          {/* 下载 / 上传成对：按钮文案写动作，格式留在 accept 与 title 里。
+              下载在前、上传在后，与上面模板那对同序——顺序不一致时，
+              扫一横排会以为「导出」里混进了一个「导入」 */}
+          <Button variant="ghost" size="sm" title="把当前项目导出为 YAML 文件（设备、链路、机柜、网段等全部规划数据）" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white"
             onClick={() => downloadFile(`${project.name}.yaml`, projectToYaml(project), 'text/yaml')}>
-            <Download className="h-3.5 w-3.5" /> 下载配置
+            <Download className="h-3.5 w-3.5" /> 下载 YAML
+          </Button>
+          <Button variant="ghost" size="sm" title="上传 YAML 覆盖当前项目（校验不通过只提示、不覆盖旧数据）" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={() => fileRef.current?.click()}>
+            <Upload className="h-3.5 w-3.5" /> 上传 YAML
+          </Button>
+          {/* 「保存配置」只写浏览器本地，不产生文件——与「下载 YAML」是两件事，
+              所以它不叫「保存 YAML」，也不与上面那对排在一起 */}
+          <Button variant="ghost" size="sm" title="保存到浏览器本地（关掉页面不丢）；导出文件请用「下载 YAML」" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={handleSave}>
+            <Save className="h-3.5 w-3.5" /> {saved ? '已保存' : '保存配置'}
           </Button>
           <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={resetSample}>
             <RotateCcw className="h-3.5 w-3.5" /> 重置示例
