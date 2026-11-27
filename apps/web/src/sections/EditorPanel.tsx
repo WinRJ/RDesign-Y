@@ -1480,20 +1480,23 @@ function DeviceCard({ device, project, onChange, onSlotChange, onRackChange, onD
   const [uDraft, setUDraft] = useState<string | null>(null)
   const [hDraft, setHDraft] = useState<string | null>(null)
 
-  // 厂商下拉：本地刚改过的优先；否则按 device.vendor（可能是模板 id 或中文名）回填
-  const currentVendor = useMemo(() => {
-    return (
-      (vendor ? category.vendors.find((v) => v.vendor === vendor) : findVendorOption(category, device.vendor)) ??
-      category.vendors[0]
-    )
-  }, [category, vendor, device.vendor])
+  // 厂商下拉：本地刚改过的优先；否则按 device.vendor（可能是模板 id、中文名或别名）回填
+  const vendorOption = useMemo(
+    () => (vendor ? category.vendors.find((v) => v.vendor === vendor) : findVendorOption(category, device.vendor)),
+    [category, vendor, device.vendor],
+  )
+  const currentVendor = useMemo(() => vendorOption ?? category.vendors[0], [vendorOption, category])
+  // 目录外的厂商**不能**回落到第一个条目：那会把「中科曙光」显示成「华为」，
+  // 用户以为数据还在，实际一保存就被改成华为了。宁可显示原值并标未收录。
+  const vendorUnlisted = !vendorOption && !!device.vendor?.trim()
 
   const currentRole = useMemo(() => findRoleOption(category, device.role), [category, device.role])
 
-  // 型号库跟着当前厂商走；vendorId 与中文名都支持
+  // 型号库跟着当前厂商走；vendorId 与中文名都支持。厂商未收录时没有可信的型号集，
+  // 给空数组——显示别家厂商的型号比空列表更容易选错。
   const models = useMemo(
-    () => modelsOf(device.type, currentVendor?.vendorId ?? currentVendor?.vendor),
-    [device.type, currentVendor],
+    () => (vendorUnlisted ? [] : modelsOf(device.type, currentVendor?.vendorId ?? currentVendor?.vendor)),
+    [device.type, currentVendor, vendorUnlisted],
   )
   const modelInLibrary = models.some((m) => m.model === device.model)
 
@@ -1618,9 +1621,14 @@ function DeviceCard({ device, project, onChange, onSlotChange, onRackChange, onD
             ))}
           </SelectContent>
         </Select>
-        <Select value={currentVendor?.vendor ?? ''} onValueChange={handleVendorChange}>
+        <Select value={vendorUnlisted ? (device.vendor as string) : currentVendor?.vendor ?? ''} onValueChange={handleVendorChange}>
           <SelectTrigger className={`${inputCls} w-20`}><SelectValue placeholder="厂商" /></SelectTrigger>
           <SelectContent>
+            {vendorUnlisted && (
+              <SelectItem value={device.vendor as string} className="font-mono text-xs">
+                {device.vendor}（未收录）
+              </SelectItem>
+            )}
             {category.vendors.map((v) => (
               <SelectItem key={v.vendor} value={v.vendor} className="font-mono text-xs">{v.vendor}</SelectItem>
             ))}
@@ -1659,14 +1667,17 @@ function DeviceCard({ device, project, onChange, onSlotChange, onRackChange, onD
       </div>
 
       {/* 角色说明 + 型号来源提示 */}
-      {(currentRole || (device.model && !modelInLibrary)) && (
+      {(currentRole || vendorUnlisted || (device.model && !modelInLibrary)) && (
         <p className="text-muted-foreground font-mono text-[10px] leading-relaxed">
           {currentRole ? `${currentRole.id} · ${currentRole.desc ?? currentRole.label}` : ''}
           {currentRole?.switchConfigured === false
             ? ' · 暂无交换机默认配置归属规则，生成配置前需按项目补充'
             : ''}
+          {vendorUnlisted
+            ? `${currentRole ? ' · ' : ''}厂商 ${device.vendor} 不在设备目录，型号与配置模板均无法按目录匹配`
+            : ''}
           {device.model && !modelInLibrary
-            ? `${currentRole ? ' · ' : ''}型号 ${device.model} 不在该厂商预置库，按手填处理`
+            ? `${currentRole || vendorUnlisted ? ' · ' : ''}型号 ${device.model} 未收录，导出 LLD 时标注待确认`
             : ''}
         </p>
       )}

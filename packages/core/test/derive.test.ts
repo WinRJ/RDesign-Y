@@ -310,6 +310,51 @@ test('两台设备用同一个管理地址判 error', () => {
   assert.ok(err, '重复地址必须判 error，否则两份配置互相覆盖')
 })
 
+section('厂商归一：非配置厂商不进意图，中文名能识别')
+
+test('非配置厂商的交换机跳过并说明仅作台账登记', () => {
+  const p = fixture((x) => {
+    x.devices.push(device({ id: 'csw1', name: 'dc-CSW-1', role: 'CSW', plane: 'biz-outer', mgmtIp: '10.100.0.9', vendor: 'cisco' }))
+  })
+  const r = deriveIntents(p)
+  const skipped = r.skipped.find((s) => s.hostname === 'dc-CSW-1')
+  assert.ok(skipped, '非配置厂商必须跳过')
+  assert.ok(skipped.reason.includes('仅作台账登记'), `应说明仅作台账，实际：${skipped?.reason}`)
+  assert.ok(skipped.reason.includes('cisco'), `应点名厂商名，实际：${skipped?.reason}`)
+  assert.ok(!r.intents.some((i) => i.hostname === 'dc-CSW-1'), '跳过的设备不得出现在意图里')
+})
+
+test('中文名"华为"能归一到 huawei，不跳过', () => {
+  const p = fixture((x) => {
+    x.devices = x.devices.map((d) => (d.id === 'asw1' ? { ...d, vendor: '华为' } : d))
+  })
+  const r = deriveIntents(p)
+  const asw = r.intents.find((i) => i.hostname === 'dc-ASW-1.1')
+  assert.ok(asw, '中文厂商名"华为"应归一为 huawei，不跳过')
+  assert.strictEqual(asw?.vendor, 'huawei')
+})
+
+test('中文名"新华三"归一为 h3c', () => {
+  const p = fixture((x) => {
+    x.devices = x.devices.map((d) => (d.id === 'asw1' ? { ...d, vendor: '新华三' } : d))
+  })
+  const r = deriveIntents(p)
+  const asw = r.intents.find((i) => i.hostname === 'dc-ASW-1.1')
+  assert.ok(asw, '中文厂商名"新华三"应归一为 h3c，不跳过')
+  assert.strictEqual(asw?.vendor, 'h3c')
+})
+
+test('未填 vendor 的交换机跳过并说明', () => {
+  const p = fixture((x) => {
+    x.devices.push(device({ id: 'csw2', name: 'dc-CSW-2', role: 'CSW', plane: 'biz-outer', mgmtIp: '10.100.0.10', vendor: undefined }))
+  })
+  const r = deriveIntents(p)
+  const skipped = r.skipped.find((s) => s.hostname === 'dc-CSW-2')
+  assert.ok(skipped, '未填 vendor 必须跳过')
+  assert.ok(skipped.reason.includes('未填厂商'), `应说明未填厂商，实际：${skipped?.reason}`)
+  assert.ok(!r.intents.some((i) => i.hostname === 'dc-CSW-2'), '跳过的设备不得出现在意图里')
+})
+
 section('落盘往返：派生产物能被自己的校验读回来')
 
 test('intentToYaml 后 parseSwitchIntent 无 error', () => {

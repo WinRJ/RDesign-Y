@@ -53,7 +53,7 @@ const SPECS: ModelSpec[] = [
   // 第二批：厂商官网规格页 / 产品白皮书 / 公开采购规格明确给出的形态与固定端口
   { vendor: '浪潮', model: 'CS5280H3', height: 2, source: '浪潮新品资料：通用均衡 2U 双路机架，海光 C86-4G' },
   { vendor: '中科可控', model: 'R8450H0', height: 4, source: '中科可控官网：4U 机架，175.5mm 高，4 路 C86-4G' },
-  { vendor: '联想开天', model: 'KR744h G3-s', height: 4, source: '公开采购入围规格：机架式 4U，4 路海光 C86' },
+  { vendor: '联想', model: 'KR744h G3-s', height: 4, source: '公开采购入围规格：机架式 4U，4 路海光 C86（开天信创线）' },
   { vendor: '深信服', model: 'AF-1000-L2200', height: 1, source: '公开产品规格：1U，6 千兆电口 + 4 万兆光口' },
   // AF-2000-L2202 有 -BU（2U）与 -OS（1U）两种公开规格，不给统一默认
 

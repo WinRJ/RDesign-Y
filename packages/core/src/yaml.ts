@@ -23,7 +23,7 @@ import {
   isValidRackUnits,
   isValidVlanId,
 } from './limits'
-import { findRoleOption, getCategoryByType, isConfiguredSwitchRole } from './catalog'
+import { findRoleOption, getCategoryByType, isConfiguredSwitchRole, unlistedNoteOf } from './catalog'
 import { serverHostnameIssues } from './hostname'
 import { inCidr, parseIpCidr, parseIpv4 } from './ip'
 import { isNetPlane, NET_PLANES } from './plane'
@@ -223,6 +223,19 @@ export function validateProject(p: Project): ValidationIssue[] {
       issues.push({
         level: 'warn',
         message: `设备 ${d.name} 的角色「${d.role}」不在${category.label}预置清单内（预置：${category.roles.map((r) => r.id).join(' / ')}）`,
+      })
+    }
+
+    // 厂商 / 型号同理：只告警，不阻断。YAML 手写与历史项目都可能填目录外的值，
+    // 但必须点名——否则「设备目录」会被当成"我填的型号一定见过"的背书带进交付文档。
+    const unlistedNote = unlistedNoteOf(d)
+    if (unlistedNote) {
+      const detail = unlistedNote === '厂商未收录'
+        ? `厂商「${d.vendor}」不在设备目录`
+        : `型号「${d.model}」不在厂商「${d.vendor || '华为'}」的预置型号库`
+      issues.push({
+        level: 'warn',
+        message: `设备 ${d.name} ${detail}（${unlistedNote}）：高度与端口不会被预填，LLD 备注列会标注`,
       })
     }
 

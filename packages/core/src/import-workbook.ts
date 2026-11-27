@@ -13,6 +13,7 @@ import type { Device, Link, Project } from './model'
 import { importDevices, mergeIntoProject, type ImportResult, type MergeResult } from './import-xlsx'
 import type { ValidationIssue } from './yaml'
 import { IMPORT_SHEETS, headerToFields } from './import-template'
+import { unlistedDevices } from './catalog'
 
 export interface WorkbookImportResult extends ImportResult<Device> {
   /** 连线解析出来的链路，尚未并进项目 */
@@ -165,6 +166,18 @@ export async function importWorkbook(data: Uint8Array): Promise<WorkbookImportRe
     if (!ws) continue
     links.push(...parseWiring(ws, oob, issues))
   }
+
+  // 目录外取值只告警不阻断：采购新型号是常态，硬拒会让整张表导不进来。
+  // 但必须点名——否则「参考型号库」会被当成「这型号我们认」的证据带进交付文档。
+  const unlisted = unlistedDevices(devices)
+  for (const e of unlisted.slice(0, 8)) {
+    const who = e.devices.join('、') + (e.count > e.devices.length ? ` 等 ${e.count} 台` : '')
+    const what = e.model
+      ? `型号「${e.model}」（厂商 ${e.vendor || '未填'}）不在设备目录`
+      : `厂商「${e.vendor}」不在设备目录`
+    issues.push({ level: 'warn', message: `${what}：${who}。可继续导入，导出 LLD 时备注列会标注「${e.model ? '型号' : '厂商'}未收录」` })
+  }
+  if (unlisted.length > 8) notes.push(`另有 ${unlisted.length - 8} 种目录外取值未逐条列出`)
 
   if (devices.length === 0 && links.length === 0) {
     issues.push({ level: 'error', message: `没有识别到设备或连线：需要「${IMPORT_SHEETS.servers}」「${IMPORT_SHEETS.netDevices}」「${IMPORT_SHEETS.switchWiring}」或「${IMPORT_SHEETS.oobWiring}」工作表` })

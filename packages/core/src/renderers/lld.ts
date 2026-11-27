@@ -13,7 +13,7 @@
 //     LLD 写「48 台」而配置目录只有 46 份，这种错没人会逐个核对，只能靠生成时自检。
 
 import ExcelJS from 'exceljs'
-import { findRoleOption, findVendorOption, getCategoryByType } from '../catalog'
+import { findRoleOption, findVendorOption, getCategoryByType, unlistedNoteOf } from '../catalog'
 import { DEVICE_TYPE_LABEL, SCHEMA_VERSION } from '../model'
 import type { Device, DeviceType, Link, Project } from '../model'
 import { cidrOf as computeCidr, sameSubnet } from '../ip'
@@ -689,9 +689,12 @@ function serverTable(project: Project, idx: DeviceIndex): LldTable {
       show(d.bmc?.ip),
       show(d.bmc?.user),
       show(d.bmc?.password),
-      show(d.bmc?.biosPassword),
-      DEVICE_TYPE_LABEL[d.type],
-    ])
+        show(d.bmc?.biosPassword),
+        // 备注列本来就是「不属于任何正式列但要告诉甲方的事」的落点。
+        // 未收录型号必须写在这里：甲方按型号采购，型号不在目录就意味着
+        // U 位/端口是人工填的，评审时要一眼看见，而不是埋在页面角落。
+        [DEVICE_TYPE_LABEL[d.type], unlistedNoteOf(d)].filter(Boolean).join('；'),
+      ])
   return { key: 'servers', name: LLD_SHEET_NAMES.servers, columns: LLD_COLUMNS.servers, rows }
 }
 
@@ -721,7 +724,10 @@ function netDeviceTable(project: Project, idx: DeviceIndex): LldTable {
         admin.pwd,
         // 只有交换机才有"配置意图"这件事；防火墙/路由器/其他设备尚无配置模型，
         // 对它们标"无配置意图"是误报，会让人去找一份根本不该存在的意图文件。
-        d.type === 'switch' && !intent ? '无配置意图' : '',
+        [
+          d.type === 'switch' && !intent ? '无配置意图' : '',
+          unlistedNoteOf(d) ?? '',
+        ].filter(Boolean).join('；'),
       ]
     })
   return { key: 'netDevices', name: LLD_SHEET_NAMES.netDevices, columns: LLD_COLUMNS.netDevices, rows }

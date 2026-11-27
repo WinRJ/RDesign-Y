@@ -21,7 +21,10 @@ import { STRUCTURE_SLOTS, vlansFor, isSlotValid } from './best-practice'
 import { resolvePanel } from './panel'
 import { PRESET, createDefaultIntent, defaultBgpAs, pairedDefaults } from './presets'
 import {
+  SUPPORTED_VENDORS,
   SWITCH_ROLES,
+  VENDOR_LABEL,
+  toVendorId,
   type AswKind,
   type NetPlane,
   type NetworkStructure,
@@ -29,8 +32,12 @@ import {
   type SwitchIntent,
   type SwitchRole,
   type VlanDef,
+  type VendorId,
 } from './types'
 import type { ValidationIssue } from '../yaml'
+
+/** 跳过提示里列出的配置厂商范围，从 SUPPORTED_VENDORS 推导，不重复维护 */
+const SUPPORTED_VENDOR_HINT = SUPPORTED_VENDORS.map((v) => VENDOR_LABEL[v]).join(' / ')
 
 export interface DeriveOptions {
   /** 各角色 BGP AS 基线覆盖；未覆盖的角色按 `defaultBgpAs` */
@@ -183,7 +190,7 @@ export function deriveIntents(project: Project, options: DeriveOptions = {}): De
   }
 
   // ---------- 第一步：确定哪些设备可派生，以及各自的平面 / 用途 ----------
-  const candidates: Array<{ device: Device; role: SwitchRole; plane: NetPlane; aswKind?: AswKind; notes: string[] }> = []
+  const candidates: Array<{ device: Device; role: SwitchRole; plane: NetPlane; aswKind?: AswKind; notes: string[]; vendor: VendorId }> = []
   for (const device of switches) {
     const role = device.role as SwitchRole | undefined
     if (!role || !SWITCH_ROLES.includes(role)) {
@@ -193,12 +200,25 @@ export function deriveIntents(project: Project, options: DeriveOptions = {}): De
       })
       continue
     }
+    // 厂商归一：Device.vendor 是自由字符串（英文 id 或中文名双写），配置生成只认 5 家。
+    // 不在这里拦，非法 VendorId 要到 getSwitchGenerator 生成配置时才报错，整批一起失败——
+    // 派生阶段就点名「仅台账」，让人先把厂商改成配置厂商或改回非配置角色。
+    const vendor = toVendorId(device.vendor)
+    if (!vendor) {
+      skipped.push({
+        hostname: device.name,
+        reason: device.vendor
+          ? `厂商 ${device.vendor} 不在交换机配置厂商范围内（${SUPPORTED_VENDOR_HINT}），仅作台账登记`
+          : '未填厂商，且交换机配置需按厂商选模板，仅作台账登记',
+      })
+      continue
+    }
     const slot = resolveSlot(structure, device, role)
     if ('reason' in slot) {
       skipped.push({ hostname: device.name, reason: slot.reason })
       continue
     }
-    candidates.push({ device, role, plane: slot.plane!, aswKind: slot.aswKind, notes: slot.notes })
+    candidates.push({ device, role, plane: slot.plane!, aswKind: slot.aswKind, notes: slot.notes, vendor })
   }
 
   // ---------- 第二步：M-LAG 配对（只认名字里的组.序号） ----------
@@ -260,7 +280,7 @@ export function deriveIntents(project: Project, options: DeriveOptions = {}): De
   }
 
   // ---------- 第三步：逐台组装意图 ----------
-  for (const { device, role, plane, aswKind, notes } of candidates) {
+  for (const { device, role, plane, aswKind, notes, vendor } of candidates) {
     const peerName = pairOf.get(device.name)
     const paired = peerName !== undefined
     const info = pairInfo.get(device.name)
@@ -370,7 +390,7 @@ export function deriveIntents(project: Project, options: DeriveOptions = {}): De
     // ---- 端口与型号面板核对 ----
     // 台账里的端口名常是简写（GE1/0/49），而型号面板登记的是完整写法（100GE1/0/1）。
     // 不在这里拦，错误要等到生成配置时才出现，且整批一起失败——派生物先给出可读告警。
-    const vendor = (device.vendor ?? 'huawei') as SwitchIntent['vendor']
+    // vendor 已在第一步用 toVendorId 归一，这里不再强转自由字符串，也不会默认成 huawei。
     const panel = resolvePanel(vendor, device.model || undefined)
     if (panel.ok) {
       const panelSummary = panel.panel.groups.map((g) => `${g.count}×${g.speed}`).join(' + ')

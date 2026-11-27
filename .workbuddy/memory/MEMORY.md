@@ -59,7 +59,8 @@ Node v22.22.2 / npm 10.9.7（≥20）；workspaces 依赖已安装。
 - **服务器主机名必须全小写**：`core/src/hostname.ts`；YAML 写大写判 error 并给出改后写法，表单输入即转小写、失焦再规整。结构 `<角色><序号>-<机柜>-<U位>-<机房>-<站点>`。
 - **交换机名不受小写约束**：`<角色>[-<用途>]-<组>.<序号>`（`dc-ASW-1.1`），大小写有含义；名字里的角色与 `device.role` 不一致时告警。
 - **`Device.role` 与 `type` 正交**，目录 `core/src/catalog.ts`：交换机 Y云 缩写 CSW/PSW/ISW/ASW/OGSW/OSW/OASW/SSW（`switchConfigured: true`）+ 规划层角色 MASW/VASW/StorSASW/StorCASW/BMASW/PlatformSecASW/TenantSecASW/AI-SW/BR（`false`）；服务器 master/network/nfv/xgw/compute/aicompute/bm/bmgateway/ebs/efs/oss；安全设备按 LLD 功能组件分域。**角色不是封闭枚举**：清单外只告警不阻断（LLD-A 用 `xgw`、LLD-C 用 `network`，项目间叫法有差异）。
-- **型号只收真实来源**：三份真实 LLD + 厂商官方规格。高度无出处就留空，宁缺不猜；型号是自由字符串，下拉支持手填。
+- **型号只收真实来源**：三份真实 LLD + 厂商官方规格。高度无出处就留空，宁缺不猜。
+- **厂商/型号的取值边界只有一处：`catalog.ts`**（2026-11-27 定，RJ）。`docs/枚举与默认值清单.md` 只是它的说明，不得反过来定义取值。型号取**半封闭**：目录外可「显式申报」，但 Web 警示 / Excel 警告下拉 / 导入 warn / LLD 备注四处留痕；判定入口只有 `isVendorListed` / `isModelListed` / `unlistedDevices` / `unlistedNoteOf`。别名走 `DeviceVendorOption.aliases`（联想开天→联想、华三→新华三、UNIS→紫光恒越），不合并登记主体（中科可控≠中科曙光）。
 
 ## 规划数据模型
 

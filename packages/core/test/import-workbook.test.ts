@@ -13,6 +13,7 @@ import {
   WIRING_TEMPLATE_COLUMNS, headerToFields, renderImportTemplateXlsx,
 } from '../src/import-template'
 import { importWorkbook, mergeWorkbookIntoProject } from '../src/import-workbook'
+import { getCategoryByType } from '../src/catalog'
 import { sampleProject } from '../src/model'
 
 async function templateWorkbook(): Promise<ExcelJS.Workbook> {
@@ -31,12 +32,16 @@ function fillRow(ws: ExcelJS.Worksheet, row: number, data: Record<string, string
 
 section('模板生成')
 
-testAsync('模板含四张数据 sheet + 填写说明，表头与列定义一致', async () => {
+testAsync('模板含四张数据 sheet + 说明页 + 隐藏枚举页，表头与列定义一致', async () => {
   const wb = await templateWorkbook()
-  assert.deepStrictEqual(
-    wb.worksheets.map((s) => s.name),
-    [IMPORT_SHEETS.servers, IMPORT_SHEETS.netDevices, IMPORT_SHEETS.switchWiring, IMPORT_SHEETS.oobWiring, '填写说明'],
-  )
+  const names = wb.worksheets.map((s) => s.name)
+  // 四张业务表必须在前且顺序固定：导入器按 sheet 名识别，不看顺序
+  assert.deepStrictEqual(names.slice(0, 4), [
+    IMPORT_SHEETS.servers, IMPORT_SHEETS.netDevices, IMPORT_SHEETS.switchWiring, IMPORT_SHEETS.oobWiring,
+  ])
+  assert.ok(names.includes('填写说明'))
+  assert.ok(names.includes('_枚举'), '下拉取值的枚举页')
+  assert.strictEqual(wb.getWorksheet('_枚举')?.state, 'hidden', '枚举页要隐藏，避免用户改到它')
   const actual = (wb.getWorksheet(IMPORT_SHEETS.servers).getRow(1).values as unknown[])
     .slice(1).map(String)
   assert.deepStrictEqual(actual, SERVER_TEMPLATE_COLUMNS.map((c) => c.header))
@@ -51,6 +56,64 @@ testAsync('数据区没有示例行：空模板导入零设备零连线', async 
   assert.strictEqual(r.rows.length, 0)
   assert.strictEqual(r.links.length, 0)
   assert.ok(r.issues.some((i) => i.message.includes('没有识别到设备或连线')))
+})
+
+section('模板下拉约束')
+
+/** 读某单元格上的数据验证（ExcelJS 重新加载后按单元格展开） */
+function dvAt(wb: ExcelJS.Workbook, sheet: string, address: string): ExcelJS.DataValidation | undefined {
+  const ws = wb.getWorksheet(sheet)
+  if (!ws) return undefined
+  const store = (ws as unknown as { dataValidations: { model: Record<string, ExcelJS.DataValidation | undefined> } })
+    .dataValidations
+  return store.model[address]
+}
+
+testAsync('台账的类型/厂商/角色/型号四列都挂了列表验证', async () => {
+  const wb = await templateWorkbook()
+  for (const sheet of [IMPORT_SHEETS.servers, IMPORT_SHEETS.netDevices]) {
+    for (const addr of ['D5', 'E5', 'I5', 'J5']) {
+      const dv = dvAt(wb, sheet, addr)
+      assert.ok(dv, `${sheet} ${addr} 缺数据验证`)
+      assert.strictEqual(dv.type, 'list')
+    }
+  }
+})
+
+testAsync('型号按厂商级联，且整列共用一条相对引用规则', async () => {
+  const wb = await templateWorkbook()
+  const dv = dvAt(wb, IMPORT_SHEETS.servers, 'J5')
+  // 一条规则覆盖 J2:J200，行号是相对引用（Excel 按所在行解析成 $I5、$I6…）；
+  // 若写成绝对行号，整列都会去取第 2 行的厂商，第二台设备起全部级联错。
+  assert.strictEqual(dv?.formulae?.[0], 'INDIRECT("R_M_S"&MATCH($I2,R_VENDOR_S,0))')
+})
+
+testAsync('厂商下拉取自设备目录，清单外厂商不在其中', async () => {
+  const wb = await templateWorkbook()
+  const enumWs = wb.getWorksheet('_枚举')
+  assert.ok(enumWs)
+  const headers = (enumWs.getRow(1).values as unknown[]).slice(1).map(String)
+  const col = headers.indexOf('服务器厂商') + 1
+  assert.ok(col > 0, '枚举页缺「服务器厂商」列')
+  const values: string[] = []
+  for (let r = 2; r <= 40; r++) {
+    const v = enumWs.getCell(r, col).value
+    if (v === null || v === undefined || v === '') break
+    values.push(String(v))
+  }
+  assert.ok(values.includes('华为'))
+  assert.ok(values.includes('紫光恒越'), '信创厂商也要能选到')
+  assert.ok(!values.includes('不存在的厂商'))
+  // 与 catalog 的服务器类目逐条对齐，避免枚举页和目录各写一份
+  const expected = getCategoryByType('server').vendors.map((v) => v.vendor)
+  assert.deepStrictEqual(values, expected)
+})
+
+testAsync('验证强度是警告不是停止：清单外取值可以保留', async () => {
+  const wb = await templateWorkbook()
+  const dv = dvAt(wb, IMPORT_SHEETS.servers, 'I5')
+  assert.strictEqual(dv?.errorStyle, 'warning')
+  assert.strictEqual(dv?.showErrorMessage, true)
 })
 
 section('表头识别')
@@ -144,6 +207,32 @@ testAsync('合并进项目：保留原有设备与链路，追加导入项', asy
   assert.ok(merged.project.devices.some((d) => d.name === 'srv-new-01'))
   assert.ok(merged.project.links.some((l) => l.a.device === 'SW-CORE-01'))
   assert.strictEqual(base.devices.length, 9, '原项目不被原地修改')
+})
+
+
+testAsync('目录外型号：warn 点名但不阻断导入', async () => {
+  const wb = await templateWorkbook()
+  fillRow(wb.getWorksheet(IMPORT_SHEETS.servers), 2, {
+    主机名: 'srv-x-01', 类型: '服务器', 机柜: 'R01', U位: '10', 高度: '2',
+    厂商: '华为', 型号: 'Z9-不存在-9000',
+  })
+  const r = await importWorkbook(await wb.xlsx.writeBuffer() as unknown as Uint8Array)
+  assert.strictEqual(r.rows.length, 1, '目录外型号仍要进项目')
+  assert.ok(!r.issues.some((i) => i.level === 'error'), '不能因为型号没录过就拒绝导入')
+  const w = r.issues.find((i) => i.level === 'warn' && i.message.includes('不在设备目录'))
+  assert.ok(w, '必须点名')
+  assert.ok(w.message.includes('srv-x-01'), '要点名是哪台设备')
+  assert.ok(w.message.includes('备注列'), '要说明后果落在 LLD 备注')
+})
+
+testAsync('目录内型号不产生未收录告警', async () => {
+  const wb = await templateWorkbook()
+  fillRow(wb.getWorksheet(IMPORT_SHEETS.servers), 2, {
+    主机名: 'srv-y-01', 类型: '服务器', 机柜: 'R01', U位: '10', 高度: '2',
+    厂商: '华为', 型号: '2288H V6',
+  })
+  const r = await importWorkbook(await wb.xlsx.writeBuffer() as unknown as Uint8Array)
+  assert.ok(!r.issues.some((i) => i.message.includes('不在设备目录')))
 })
 
 summary()

@@ -11,11 +11,15 @@ import {
   isConfiguredSwitchRole,
   modelsOf,
   rolesOf,
+  unlistedNoteOf,
+  isModelListed,
 } from '../src/catalog'
 import { SWITCH_ROLES } from '../src/switch'
 import { getProfile } from '../src/vendors'
 import { getSwitchGenerator, registeredSwitchVendors } from '../src/switch'
 import { vendorCapability } from '../src/capability'
+import { validateProject } from '../src/yaml'
+import { sampleProject } from '../src/model'
 import { section, summary, test } from './harness'
 
 section('目录完整性')
@@ -74,6 +78,32 @@ test('findVendorOption 同时支持模板 id 与中文名', () => {
   assert.strictEqual(findVendorOption(sw, ''), undefined)
   assert.strictEqual(findVendorOption(sw, undefined), undefined)
   assert.strictEqual(findVendorOption(sw, '不存在的厂商'), undefined)
+})
+
+test('厂商别名定位到同一条目：子品牌与旧名不能各占一条', () => {
+  assert.strictEqual(findVendorOption(getCategoryByType('server'), '联想开天')?.vendor, '联想')
+  assert.strictEqual(findVendorOption(getCategoryByType('switch'), '华三')?.vendor, '新华三')
+  assert.strictEqual(findVendorOption(getCategoryByType('server'), 'UNIS')?.vendor, '紫光恒越')
+})
+
+test('信创三家已入库：中科曙光 / 紫光恒越 / 融智通', () => {
+  const srv = getCategoryByType('server')
+  const sw = getCategoryByType('switch')
+  assert.ok(modelsOf('server', '中科曙光').some((m) => m.model === 'X785-G30'))
+  assert.ok(modelsOf('server', '紫光恒越').some((m) => m.model === 'R3911 G6'))
+  assert.ok(modelsOf('switch', '融智通').some((m) => m.model === 'RZ0803-H24T4XCA'))
+  // 没有配置模板的厂商不得凭空获得 vendorId，否则派生阶段会按它出命令
+  assert.strictEqual(findVendorOption(srv, '中科曙光')?.vendorId, undefined)
+  assert.strictEqual(findVendorOption(srv, '紫光恒越')?.vendorId, undefined)
+  assert.strictEqual(findVendorOption(sw, '融智通')?.vendorId, undefined)
+})
+
+test('中科可控与中科曙光是两个条目，不互为别名', () => {
+  const srv = getCategoryByType('server')
+  const suma = findVendorOption(srv, '中科可控')
+  const sugon = findVendorOption(srv, '中科曙光')
+  assert.ok(suma && sugon, '两个登记主体都要能查到')
+  assert.notStrictEqual(suma, sugon)
 })
 
 test('五家交换机厂商在两个注册表中至少能查到其一', () => {
@@ -216,6 +246,45 @@ test('能力分级与目录中的交换机厂商一致（不允许“能选却�
       `${v.vendor}（${v.vendorId}）在目录里可选，却被判定为无模板`,
     )
   }
+})
+
+
+section('目录外取值')
+
+test('未收录厂商/型号被点名，清单内不误报', () => {
+  const d = sampleProject().devices.find((x) => x.type === 'server')
+  assert.ok(d, '示例项目要有服务器')
+  assert.strictEqual(unlistedNoteOf(d), undefined)
+  assert.strictEqual(unlistedNoteOf({ ...d, model: 'Z9-不存在-9000' }), '型号未收录')
+  assert.strictEqual(unlistedNoteOf({ ...d, vendor: '不存在的厂商' }), '厂商未收录')
+})
+
+test('型号比对忽略大小写与首尾空格，不因 Excel 写法不同误报', () => {
+  const d = sampleProject().devices.find((x) => x.type === 'switch')
+  assert.ok(d)
+  assert.strictEqual(isModelListed(d.type, d.vendor, `  ${d.model.toLowerCase()}  `), true)
+})
+
+test('厂商未填按华为处理：不因为没填厂商就跳过型号检查', () => {
+  assert.strictEqual(isModelListed('server', undefined, '2288H V6'), true)
+  assert.strictEqual(isModelListed('server', undefined, 'Z9-不存在-9000'), false)
+})
+
+test('厂商在目录内时按该厂商的型号库判断，不跨厂商命中', () => {
+  assert.strictEqual(isModelListed('server', '中科曙光', 'X785-G30'), true)
+  assert.strictEqual(isModelListed('server', '中科曙光', 'X999-没录过'), false)
+  // 华为服务器型号不能因为是华为就放过：类别不同，型号库也不同
+  assert.strictEqual(isModelListed('server', '华为', 'CE6885-48YS8CQ'), false)
+})
+
+test('validateProject 对目录外型号只 warn 不 error', () => {
+  const p = structuredClone(sampleProject())
+  const d = p.devices.find((x) => x.type === 'server')
+  assert.ok(d)
+  d.model = 'Z9-不存在-9000'
+  const issues = validateProject(p)
+  assert.ok(issues.some((i) => i.level === 'warn' && i.message.includes('不在厂商')), '要告警点名')
+  assert.ok(!issues.some((i) => i.level === 'error' && i.message.includes('Z9-不存在-9000')), '不能阻断')
 })
 
 summary()

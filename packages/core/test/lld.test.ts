@@ -602,4 +602,36 @@ test('意图对不上设备时点名，不静默丢弃', () => {
   assert.ok(t.rows.some((r) => r[t.columns.indexOf('设备')] === 'SW-CORE-99'))
 })
 
+// ———————————————— 未收录标注 ————————————————
+//
+// 设备目录是取值边界。型号不在目录里不阻断生成，但 LLD 的备注列必须写出来：
+// 甲方按型号采购，未收录意味着 U 位/端口是人工填的，评审查不出就会以为有出处。
+test('未收录型号在服务器表备注列标注，正常型号不标', () => {
+  const p = structuredClone(P)
+  const d = p.devices.find((x) => x.type === 'server')
+  assert.ok(d, '示例项目要有服务器')
+  d.model = 'Z9-不存在-9000'
+  const t = buildLldTables(p)
+  const servers = t.find((x) => x.key === 'servers')
+  assert.ok(servers)
+  const row = servers.rows.find((r) => r.includes(d.name))
+  assert.ok(row, '未收录型号的设备仍要出现在表里')
+  assert.ok(String(row[row.length - 1]).includes('型号未收录'))
+  // 其余设备不受影响
+  const others = servers.rows.filter((r) => !r.includes(d.name))
+  assert.ok(others.every((r) => !String(r[r.length - 1]).includes('未收录')))
+})
+
+test('未收录厂商在备注列标注为「厂商未收录」', () => {
+  const p = structuredClone(P)
+  const d = p.devices.find((x) => x.type === 'server')
+  assert.ok(d, '示例项目要有服务器')
+  d.vendor = '不存在的厂商'
+  const servers = buildLldTables(p).find((x) => x.key === 'servers')
+  assert.ok(servers)
+  const row = servers.rows.find((r) => r.includes(d.name))
+  assert.ok(row)
+  assert.ok(String(row[row.length - 1]).includes('厂商未收录'))
+})
+
 summary()

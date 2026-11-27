@@ -18,11 +18,31 @@ export const VENDOR_LABEL: Record<VendorId, string> = {
 
 export const SUPPORTED_VENDORS: VendorId[] = ['huawei', 'h3c', 'maipu', 'ruijie', 'zte']
 
+/**
+ * 厂商中文名 → 配置厂商 id。Device.vendor 允许中文名双写（findVendorOption 两条命中路径），
+ * 手填或导入台账可能存中文，这里按前缀识别——`华为`/`华为云`/`华为数通` 都算 huawei。
+ * 识别不了返回 undefined，不强行归到某家，避免把台商品牌错配成配置厂商。
+ */
+const VENDOR_CN_ALIAS: Array<[VendorId, string]> = [
+  ['huawei', '华为'],
+  ['h3c', '新华三'],
+  ['h3c', '华三'],
+  ['maipu', '迈普'],
+  ['ruijie', '锐捷'],
+  ['zte', '中兴'],
+]
+
 /** 字符串转厂商 id；无法识别时返回 undefined（由调用方决定报错或走默认） */
 export function toVendorId(v: string | undefined | null): VendorId | undefined {
   if (!v) return undefined
-  const key = v.trim().toLowerCase()
-  return (SUPPORTED_VENDORS as string[]).includes(key) ? (key as VendorId) : undefined
+  const key = v.trim()
+  if (!key) return undefined
+  const lower = key.toLowerCase()
+  if ((SUPPORTED_VENDORS as string[]).includes(lower)) return lower as VendorId
+  for (const [id, cn] of VENDOR_CN_ALIAS) {
+    if (key.startsWith(cn)) return id
+  }
+  return undefined
 }
 
 /**

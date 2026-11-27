@@ -1,4 +1,4 @@
-import type { DeviceType } from './model'
+import type { Device, DeviceType } from './model'
 import { ROLE_LABEL, SWITCH_ROLES, type SwitchRole } from './switch/types'
 
 // 设备目录：类目 → 角色 → 厂商 → 型号，供表单下拉选择
@@ -17,6 +17,14 @@ export interface DeviceModelOption {
 
 export interface DeviceVendorOption {
   vendor: string
+  /**
+   * 同一厂商的其它写法（子品牌 / 旧名 / 英文缩写）。台账里出现这些写法时，
+   * 必须仍定位到本条目，否则下拉会回填成第一个厂商，配置模板也会按错厂商出命令。
+   *
+   * 只收**语义等价**的别名。中科可控与中科曙光是两个登记主体、紫光恒越与新华三
+   * 是两个主体，都不是别名——合并会让国产化率口径和采购归属一起错。
+   */
+  aliases?: string[]
   /**
    * 配置模板厂商 id（小写），与 `vendors/`（链路/端口配置）和 `switch/`（默认标准配置）
    * 的注册表键对应。写入 `device.vendor` 的是这个 id，不是中文名。
@@ -144,6 +152,7 @@ export const DEVICE_CATEGORIES: DeviceCategoryOption[] = [
       {
         vendor: '新华三',
         vendorId: 'h3c',
+        aliases: ['华三'],
         models: [
           { model: 'UniServer R4900 G5', height: 2 },
           { model: 'UniServer R4900 G6', height: 2 }, // LLD-B
@@ -169,10 +178,30 @@ export const DEVICE_CATEGORIES: DeviceCategoryOption[] = [
         models: [{ model: 'H620-G30', height: 2 }],
       },
       {
+        // 中科曙光与中科可控是**两个登记主体**（体系方 / 整机方），不合并、不互相改写：
+        // 同一台机器在两份台账里写成不同品牌时，按机身铭牌登记，改一处会让国产化率口径错。
+        // 高度：X785-G30 的 4U 来自公开产品资料；X740-H30 未取得明确机箱高度，留空由用户填。
+        vendor: '中科曙光',
+        models: [{ model: 'X740-H30' }, { model: 'X785-G30', height: 4 }],
+      },
+      {
         // LLD-B 实证：HuaKun AT3500 G3 训练服务器；整机高度未在 LLD 注明，留空由用户填
         vendor: '华鲲振宇',
         vendorId: 'huakun',
         models: [{ model: 'HuaKun AT3500 G3' }],
+      },
+      {
+        // 紫光恒越 UNIS：信创整机线。型号后缀 G5/G6/G7 是**代际**，不代表芯片国产化；
+        // 与交换机 -G 后缀（芯片国产化标记）不是同一含义，别互相套用。
+        vendor: '紫光恒越',
+        aliases: ['UNIS'],
+        models: [
+          { model: 'R3810 G5', height: 2 },
+          { model: 'R3810 G6', height: 2 },
+          { model: 'R3810 G7', height: 2 },
+          { model: 'R3911 G6', height: 4 }, // 4U 双路 AI，8–10 张全高全长卡
+          { model: 'R3910 G7', height: 8 }, // 8U，国产 OAM 模组训练服务器
+        ],
       },
       {
         vendor: '戴尔',
@@ -195,12 +224,17 @@ export const DEVICE_CATEGORIES: DeviceCategoryOption[] = [
         ],
       },
       {
+        // 联想分两条线：通用 ThinkSystem 与信创「开天」。信创项目按开天登记，
+        // 但两者同属联想、同用 lenovo 模板 id——拆成两个厂商条目会让下拉回填时
+        // 命中错的那个（同一 vendorId 只能有一个条目），所以靠型号前缀区分。
         vendor: '联想',
         vendorId: 'lenovo',
+        aliases: ['联想开天'],
         models: [
           { model: 'ThinkSystem SR650', height: 2 },
           { model: 'ThinkSystem SR630', height: 1 },
           { model: 'ThinkSystem SR860', height: 4 },
+          { model: 'KR744h G3-s', height: 4 }, // 开天线：4U 4 路海光 C86
         ],
       },
     ],
@@ -242,6 +276,7 @@ export const DEVICE_CATEGORIES: DeviceCategoryOption[] = [
       {
         vendor: '新华三',
         vendorId: 'h3c',
+        aliases: ['华三'],
         models: [
           // S12500G-AF 机框（H3C 产品目录：S12504G-AF 6RU / S12508G-AF 12RU / S12516G-AF 21RU）
           { model: 'S12504G-AF', height: 6 },
@@ -305,6 +340,23 @@ export const DEVICE_CATEGORIES: DeviceCategoryOption[] = [
           { model: 'ZXR10 5960X-54DL-HF', height: 1 },
           { model: 'ZXR10 5960X-56QU-HF', height: 1 },
           { model: 'ZXR10 5960X-56QU-HG', height: 1 },
+        ],
+      },
+      {
+        // 紫光恒越交换机：`-G` 后缀才表示芯片国产化，登记时保留完整后缀，省略会选到非信创机型。
+        // 高度未在厂商规格页明确到 U，按「宁缺不猜」留空，由用户填。
+        vendor: '紫光恒越',
+        aliases: ['UNIS'],
+        models: [{ model: 'S6600XP-54XG-EI-G' }],
+      },
+      {
+        // 融智通：主营融合通信调度，交换机是配套硬件。型号以进网许可证为准，
+        // 电商「含模块 N 个」的套餐名不是型号，不收。
+        vendor: '融智通',
+        models: [
+          { model: 'RZ0803-H24T4XCA', height: 1 },
+          { model: 'RZ0803-H48T4XC' },
+          { model: 'RZ2805-48YS8CQ' },
         ],
       },
       {
@@ -405,6 +457,7 @@ export const DEVICE_CATEGORIES: DeviceCategoryOption[] = [
       {
         vendor: '新华三',
         vendorId: 'h3c',
+        aliases: ['华三'],
         models: [
           { model: 'MSR3600', height: 1 },
           { model: 'WX3500H', height: 1 },
@@ -424,6 +477,12 @@ export const DEVICE_CATEGORIES: DeviceCategoryOption[] = [
         vendor: 'F5',
         vendorId: 'f5',
         models: [{ model: 'BIG-IP iSeries', height: 1 }],
+      },
+      {
+        // 融智通 RZL8000-M6：2U 双主控路由器，6 业务槽位。非配置模板厂商，
+        // 只做台账登记；派生配置阶段会点名跳过。
+        vendor: '融智通',
+        models: [{ model: 'RZL8000-M6', height: 2 }],
       },
     ],
   },
@@ -452,7 +511,10 @@ export function findVendorOption(
   if (!needle) return undefined
   const lower = needle.toLowerCase()
   return category.vendors.find(
-    (o) => (o.vendorId ?? '').toLowerCase() === lower || o.vendor === needle,
+    (o) =>
+      (o.vendorId ?? '').toLowerCase() === lower ||
+      o.vendor === needle ||
+      (o.aliases ?? []).some((a) => a.toLowerCase() === lower),
   )
 }
 
@@ -482,4 +544,79 @@ export function modelsOf(type: DeviceType, vendor?: string): DeviceModelOption[]
 export function isConfiguredSwitchRole(role?: string): role is SwitchRole {
   if (!role) return false
   return (SWITCH_ROLES as string[]).includes(role)
+}
+
+// ———————————————— 目录一致性（未收录检测） ————————————————
+//
+// 设备目录是规划取值的**边界**，不是建议。落到数据里才知道越界（而不是在表单里拦），
+// 因为 YAML 手写、Excel 导入、历史项目都会绕过表单。越界不阻断——采购新型号是常态——
+// 但必须被点名，否则「参考库」会不知不觉变成「规划事实」（数据诚实红线）。
+
+/** 型号比对不区分大小写与首尾空格：Excel 里的大写不该被判成未收录 */
+function sameModel(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase()
+}
+
+/**
+ * 设备厂商 / 型号是否在设备目录内。
+ * 厂商未填时按华为处理（与 `Device.vendor` 的缺省语义一致），不报未收录。
+ *
+ * 型号库为空时一律返回 true：那说明「这个厂商还没录型号」，
+ * 不能当成「这台设备型号填错了」——两种情况对用户要做的事完全不同。
+ */
+export function isVendorListed(type: DeviceType, vendor?: string): boolean {
+  const v = vendor?.trim()
+  if (!v) return true
+  return findVendorOption(getCategoryByType(type), v) !== undefined
+}
+
+export function isModelListed(type: DeviceType, vendor?: string, model?: string): boolean {
+  const m = model?.trim()
+  if (!m) return true
+  // 厂商未填时按华为查（与 `Device.vendor` 缺省语义一致）；否则「没填厂商」等于绕过检查
+  const models = modelsOf(type, vendor?.trim() || 'huawei')
+  if (models.length === 0) return true
+  return models.some((o) => sameModel(o.model, m))
+}
+
+export interface UnlistedEntry {
+  /** 目录外的厂商；空表示厂商在目录内、只有型号未收录 */
+  vendor?: string
+  model?: string
+  /** 命中该组合的设备名，最多保留 3 台用于提示 */
+  devices: string[]
+  count: number
+}
+
+/**
+ * 汇总目录外的厂商/型号组合。按「厂商 + 型号」去重，
+ * 40 台同型号的设备只报一条——逐台报会让问题清单彻底没人看。
+ */
+export function unlistedDevices(devices: readonly Device[]): UnlistedEntry[] {
+  const out: UnlistedEntry[] = []
+  for (const d of devices) {
+    const vendorBad = !isVendorListed(d.type, d.vendor)
+    const modelBad = vendorBad ? false : !isModelListed(d.type, d.vendor, d.model)
+    if (!vendorBad && !modelBad) continue
+    const key = vendorBad ? `v\u0000${d.vendor ?? ''}` : `m\u0000${d.vendor ?? ''}\u0000${d.model}`
+    const hit = out.find((e) => (vendorBad ? `v\u0000${e.vendor ?? ''}` : `m\u0000${e.vendor ?? ''}\u0000${e.model}`) === key)
+    if (hit) {
+      hit.count++
+      if (hit.devices.length < 3) hit.devices.push(d.name)
+    } else {
+      out.push({
+        ...(vendorBad ? { vendor: d.vendor } : { vendor: d.vendor, model: d.model }),
+        devices: [d.name],
+        count: 1,
+      })
+    }
+  }
+  return out
+}
+
+/** 单台设备的未收录说明，供 LLD 备注列使用；正常返回 undefined */
+export function unlistedNoteOf(device: Device): string | undefined {
+  if (!isVendorListed(device.type, device.vendor)) return '厂商未收录'
+  if (!isModelListed(device.type, device.vendor, device.model)) return '型号未收录'
+  return undefined
 }
