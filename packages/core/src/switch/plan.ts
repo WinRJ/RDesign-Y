@@ -13,9 +13,7 @@
 
 import { sameSubnet } from '../ip'
 import { describePanel, resolvePanel } from './panel'
-import { isValidVlanId, isValidTrunkId, isValidMlagId, isValidBgpAs, isValidOspfProcessId,
-  isValidVrrpVrid, isValidVrrpPriority, isValidMacAgingSeconds, isValidMlagDomainId,
-  isValidMlagNodeId } from '../limits'
+import { isValidVlanId, isValidTrunkId, isValidMlagId, isValidBgpAs, isValidOspfProcessId } from '../limits'
 import type { BgpPeer, NetPlane, PortBundle, SwitchIntent } from './types'
 
 // 同网段判定上移到 core/src/ip.ts 与 LLD、YAML 校验共用。

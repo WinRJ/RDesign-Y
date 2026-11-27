@@ -46,6 +46,12 @@ const VIEW_ITEMS: { id: MainTab; label: string; icon: React.ReactNode }[] = [
   { id: 'config', label: '配置脚本', icon: <Terminal className="h-4 w-4" /> },
 ]
 
+/** 顶栏分组竖分隔线：把同作用域的按钮围在一起，让人扫一横排就知道边界在哪。
+    用半透明白（跟随深色顶栏），不引入额外配色。 */
+function Divider() {
+  return <span aria-hidden className="mx-1.5 h-5 w-px shrink-0 bg-white/25" />
+}
+
 function ProjectOverview({ project }: { project: Project }) {
   const stats = [
     { label: 'Region', value: project.regions.length },
@@ -88,6 +94,9 @@ export default function Home() {
   const [createOpen, setCreateOpen] = useState(false)
   // 待删除的项目 id：确认框删的是「列表里点中的那个」，不一定是当前项目
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  // 待覆盖的当前项目：上传 YAML / 用示例覆盖都会冲掉当前项目全部数据，
+  // 二次确认报清会丢什么、留档怎么留——不确认直接执行会让人莫名其妙丢掉一整天的规划
+  const [confirmOverride, setConfirmOverride] = useState<null | 'yaml' | 'sample'>(null)
   // 左侧哪几个项目展开着——是集合不是单值。多个项目时用户常要对照两个项目的视图，
   // 展开 A 就收起 B 会让他每次都在「看一眼」和「切回来」之间来回点。
   // 切项目只往集合里加，不替换：切过去自动展开新的，原来那个保持原样。
@@ -286,32 +295,41 @@ export default function Home() {
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <input ref={fileRef} type="file" accept=".yaml,.yml,.txt" className="hidden" onChange={onImport} />
           <input ref={excelRef} type="file" accept=".xlsx" className="hidden" onChange={onImportExcel} />
-          <Button variant="ghost" size="sm" title="下载 Excel 导入模板（服务器信息 / 网络设备信息 / 交换机连线 / 带外连线），填好后点右侧「上传模板」导回" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={async () => downloadXlsx('RDesign-导入模板.xlsx', await renderImportTemplateXlsx())}>
+          {/* 顶栏按作用域分三组，组间用竖分隔线隔开，让人一眼看出每个按钮作用在哪：
+              ① 模板（不依赖项目，静态文件）② 当前项目·导出（只读、不改数据）
+              ③ 当前项目·覆盖与本地（会改/覆盖当前项目）。文案写对象与后果，
+                 不只写动作——「上传模板」看不出合并到哪、「LLD」看不出是导出。 */}
+          {/* 组 ① 模板：不依赖项目，下载空模板 / 导回合并进当前项目 */}
+          <Button variant="ghost" size="sm" title="下载 Excel 导入模板（服务器信息 / 网络设备信息 / 交换机连线 / 带外连线），不依赖任何项目" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={async () => downloadXlsx('RDesign-导入模板.xlsx', await renderImportTemplateXlsx())}>
             <Download className="h-3.5 w-3.5" /> 下载模板
           </Button>
-          <Button variant="ghost" size="sm" title="上传填好的模板，按四张表生成上架图与连线表（只合并设备与连线，机房与机柜要自己建）" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={() => excelRef.current?.click()}>
-            <Upload className="h-3.5 w-3.5" /> 上传模板
+          <Button variant="ghost" size="sm" title="把填好的模板合并进当前项目（只并设备与连线，机房与机柜要自己建）" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={() => excelRef.current?.click()}>
+            <Upload className="h-3.5 w-3.5" /> 导入模板
           </Button>
-          <Button variant="ghost" size="sm" title="导出 LLD（含上架图、接线表、设备信息）" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={onExportLld}>
-            <Download className="h-3.5 w-3.5" /> LLD
+          <Divider />
+          {/* 组 ② 当前项目·导出：只读、不改当前项目数据 */}
+          <Button variant="ghost" size="sm" title="导出当前项目的 LLD Excel（含上架图、接线表、设备信息）" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={onExportLld}>
+            <Download className="h-3.5 w-3.5" /> 导出 LLD
           </Button>
-          {/* 下载 / 上传成对：按钮文案写动作，格式留在 accept 与 title 里。
-              下载在前、上传在后，与上面模板那对同序——顺序不一致时，
-              扫一横排会以为「导出」里混进了一个「导入」 */}
           <Button variant="ghost" size="sm" title="把当前项目导出为 YAML 文件（设备、链路、机柜、网段等全部规划数据）" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white"
             onClick={() => downloadFile(`${project.name}.yaml`, projectToYaml(project), 'text/yaml')}>
-            <Download className="h-3.5 w-3.5" /> 下载 YAML
+            <Download className="h-3.5 w-3.5" /> 导出 YAML
           </Button>
-          <Button variant="ghost" size="sm" title="上传 YAML 覆盖当前项目（校验不通过只提示、不覆盖旧数据）" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={() => fileRef.current?.click()}>
-            <Upload className="h-3.5 w-3.5" /> 上传 YAML
+          <Divider />
+          {/* 组 ③ 当前项目·覆盖与本地：会改/覆盖当前项目 */}
+          {/* 覆盖型操作（上传 YAML / 重置示例）先弹确认再执行——两者都会冲掉当前项目全部数据，
+              二次确认报清会丢什么、留档怎么留。不确认直接执行会让人莫名其妙丢掉一整天的规划。
+              上传 YAML 的确认在**选文件之前**：先让人知道要覆盖什么、有没有留档，再让它挑文件。 */}
+          <Button variant="ghost" size="sm" title="用 YAML 文件整体覆盖当前项目（会冲掉当前全部数据；校验不通过只提示、不覆盖）" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={() => setConfirmOverride('yaml')}>
+            <Upload className="h-3.5 w-3.5" /> 导入 YAML
           </Button>
-          {/* 「保存配置」只写浏览器本地，不产生文件——与「下载 YAML」是两件事，
+          {/* 「保存配置」只写浏览器本地，不产生文件——与「导出 YAML」是两件事，
               所以它不叫「保存 YAML」，也不与上面那对排在一起 */}
-          <Button variant="ghost" size="sm" title="保存到浏览器本地（关掉页面不丢）；导出文件请用「下载 YAML」" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={handleSave}>
+          <Button variant="ghost" size="sm" title="保存到浏览器本地（关掉页面不丢）；导出文件请用「导出 YAML」" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={handleSave}>
             <Save className="h-3.5 w-3.5" /> {saved ? '已保存' : '保存配置'}
           </Button>
-          <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={resetSample}>
-            <RotateCcw className="h-3.5 w-3.5" /> 重置示例
+          <Button variant="ghost" size="sm" title="用示例数据整体覆盖当前项目（会冲掉当前全部数据；项目只存浏览器本地，无法恢复）" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={() => setConfirmOverride('sample')}>
+            <RotateCcw className="h-3.5 w-3.5" /> 用示例覆盖
           </Button>
         </div>
       </header>
@@ -371,6 +389,46 @@ export default function Home() {
           {importNote}
         </div>
       )}
+
+      {/* 覆盖当前项目：上传 YAML / 用示例覆盖都会冲掉当前全部数据，二次确认报清会丢什么、留档怎么留。
+          两个动作共用一个确认框，按 confirmOverride 切文案与确认后的动作。 */}
+      <Dialog open={confirmOverride !== null} onOpenChange={(open) => { if (!open) setConfirmOverride(null) }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-mono text-sm">
+              {confirmOverride === 'yaml' ? '用 YAML 覆盖当前项目「' : '用示例数据覆盖当前项目「'}{project.name}」？
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2 font-mono text-xs leading-relaxed text-slate-600">
+            <p>
+              当前项目有 {project.devices.length} 台设备、{project.links.length} 条链路、
+              {project.racks.length} 个机柜、{project.networks?.length ?? 0} 条网段，
+              确认后**全部被替换掉**。
+            </p>
+            <p className="rounded border border-red-200 bg-red-50 px-2 py-1.5 text-red-600">
+              项目只存在本机浏览器（localStorage）里，覆盖后无法恢复，也没有服务端备份。
+              {confirmOverride === 'yaml'
+                ? '上传后按 YAML 内容重建项目；校验不通过只提示、不覆盖旧数据。'
+                : '示例数据是一份演示规划，不是你的真实项目。'}
+              需要留档请先点顶栏「导出 YAML」。
+            </p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setConfirmOverride(null)}>取消</Button>
+            <Button
+              size="sm"
+              className="bg-red-600 hover:bg-red-700"
+              onClick={() => {
+                if (confirmOverride === 'yaml') fileRef.current?.click()
+                else if (confirmOverride === 'sample') resetSample()
+                setConfirmOverride(null)
+              }}
+            >
+              {confirmOverride === 'yaml' ? '选 YAML 文件覆盖' : '用示例覆盖'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* 主体：左菜单 + 中视图 + 右表单（可拖拽） */}
       <Group orientation="horizontal" className="min-h-0 flex-1">
