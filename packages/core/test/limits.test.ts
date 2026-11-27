@@ -20,6 +20,13 @@ import {
   clampRackUnits,
   isValidBatchCount,
   isValidCableLength,
+  isValidMacAgingSeconds,
+  isValidOspfProcessId,
+  isValidTrunkId,
+  isValidVrrpPriority,
+  isValidVrrpVrid,
+  isValidVtyRange,
+  isValidBgpAs,
   isValidRackUnits,
   isValidVlanId,
   rackUnitsOf,
@@ -28,6 +35,9 @@ import { validateProject } from '../src/yaml'
 import { deviceFitsRack, placeDevice, resolveDrop } from '../src/rack-slot'
 import { fillRackSheet, renderRackSvg } from '../src/renderers/rack'
 import { parseVrpConfig } from '../src/switch/reference-config'
+import { parseSwitchIntent } from '../src/switch/intent-yaml'
+import { planBgp, planOspf } from '../src/switch/plan'
+import type { SwitchIntent } from '../src/switch/types'
 import { expandSwitchBatchPlan, type SwitchBatchPlan } from '../src/switch'
 
 function dev(id: string, rack: string, u: number, height = 1): Device {
@@ -47,6 +57,18 @@ function proj(devices: Device[], units = 42): Project {
 }
 
 const msgs = (p: Project): string[] => validateProject(p).map((i) => i.message)
+
+/** 最小交换机意图：只填 plan* 函数需要的字段，供 REQ-096 生成侧兜底测试构造脏值用 */
+function sampleSwitchIntent(): SwitchIntent {
+  return {
+    hostname: 'dc-ASW-1.1',
+    vendor: 'huawei',
+    role: 'ASW',
+    structure: 'triple-fused',
+    plane: 'mgmt',
+    aswKind: 'compute',
+  }
+}
 
 section('上限常量')
 
@@ -263,6 +285,100 @@ test('批量规划 count 越界在展开前就被拦，不会按大数循环生�
   const out = expandSwitchBatchPlan(plan)
   assert.strictEqual(out.intents.length, 0)
   assert.ok(out.issues.some((i) => i.message.includes('count 必须是')))
+})
+
+// ---------- REQ-096：设备内部编号范围 ----------
+section('设备内部编号（REQ-096）：范围函数')
+
+test('编号类校验函数对合法值放行、对 null/undefined 视为未提供', () => {
+  assert.ok(isValidTrunkId(1) && isValidTrunkId(100) && isValidTrunkId(65535))
+  assert.ok(!isValidTrunkId(0) && !isValidTrunkId(-1) && !isValidTrunkId(65536))
+  // null / undefined = 未提供，交给缺项收集，不算越界（意图模板里 `domainId:` 留空就是 null）
+  assert.ok(isValidTrunkId(null) && isValidTrunkId(undefined))
+  assert.ok(isValidBgpAs(1) && isValidBgpAs(65535) && isValidBgpAs(4294967295))
+  assert.ok(!isValidBgpAs(0) && !isValidBgpAs(-5) && !isValidBgpAs(4294967296))
+  assert.ok(isValidVrrpVrid(1) && isValidVrrpVrid(255))
+  assert.ok(!isValidVrrpVrid(0) && !isValidVrrpVrid(256))
+  assert.ok(isValidVrrpPriority(1) && isValidVrrpPriority(254))
+  assert.ok(!isValidVrrpPriority(0) && !isValidVrrpPriority(255))
+  assert.ok(isValidMacAgingSeconds(1) && isValidMacAgingSeconds(1800) && isValidMacAgingSeconds(65535))
+  assert.ok(!isValidMacAgingSeconds(0) && !isValidMacAgingSeconds(-1) && !isValidMacAgingSeconds(65536))
+})
+
+test('SSH VTY 范围：合法写法放行，越界 / start>end 拦掉', () => {
+  assert.ok(isValidVtyRange({ start: 0, end: 4 }))
+  assert.ok(isValidVtyRange({ start: 0, end: 15 }))
+  assert.ok(!isValidVtyRange({ start: 0, end: 99 }))
+  assert.ok(!isValidVtyRange({ start: 5, end: 3 }))
+})
+
+section('设备内部编号（REQ-096）：意图录入侧拦截')
+
+test('意图 YAML 里越界的编号被拦，合法值放行，留空（null）不算越界', () => {
+  const bad = parseSwitchIntent(`hostname: dc-ASW-1.1
+vendor: huawei
+role: ASW
+structure: triple-fused
+mlag:
+  domainId: 9999999
+  priority: 0
+routing:
+  bgp:
+    as: 99999999999
+`)
+  assert.ok(bad.issues.some((i) => i.level === 'error' && i.message.includes('mlag.domainId')), 'domainId 越界应报 error')
+  assert.ok(bad.issues.some((i) => i.level === 'error' && i.message.includes('mlag.priority')), 'priority=0 应报 error')
+  assert.ok(bad.issues.some((i) => i.level === 'error' && i.message.includes('routing.bgp.as')), 'AS 超界应报 error')
+  // 合法值放行
+  const good = parseSwitchIntent(`hostname: dc-ASW-1.1
+vendor: huawei
+role: ASW
+structure: triple-fused
+mlag:
+  domainId: 3
+  priority: 120
+routing:
+  bgp:
+    as: 65100
+`)
+  assert.ok(good.intent !== undefined)
+  assert.ok(!good.issues.some((i) => i.level === 'error'))
+})
+
+section('设备内部编号（REQ-096）：批量规划拦截')
+
+test('批量规划组级 / 节点级越界的聚合口编号与 AS 号被拦', () => {
+  const plan: SwitchBatchPlan = {
+    structure: 'triple-fused',
+    pools: { management: '192.168.10.0/24', loopback: '10.255.255.0/24' },
+    groups: [{
+      vendor: 'huawei', role: 'ASW', plane: 'mgmt', aswKind: 'compute',
+      hostnamePrefix: 'dc-ASW-1.', count: 2,
+      bgpAs: -5,
+      mlag: { peerLinkTrunkId: 9999999 },
+      ports: { bundles: [{ trunkId: 0, memberPorts: ['10GE1/0/1'] }] },
+    }],
+  }
+  const out = expandSwitchBatchPlan(plan)
+  assert.strictEqual(out.intents.length, 0, '有越界 error 时不出意图')
+  const msgs = out.issues.map((i) => i.message).join(' | ')
+  assert.ok(msgs.includes('bgpAs'), 'bgpAs 负数应报')
+  assert.ok(msgs.includes('peerLinkTrunkId'), 'peerLinkTrunkId 越界应报')
+  assert.ok(msgs.includes('trunkId'), '聚合口 trunkId=0 应报')
+})
+
+section('设备内部编号（REQ-096）：生成侧兜底不出非法命令')
+
+test('脏数据绕过录入侧时，生成器仍不出非法命令（回落占位或默认值）', () => {
+  // AS 号手工塞进一个越界值：planBgp 兜底后应回落 undefined（生成器写 {bgpAs} 占位）
+  const intent = sampleSwitchIntent()
+  intent.routing = { bgp: { enabled: true, as: -5, peers: [] } }
+  const plan = planBgp(intent)
+  assert.strictEqual(plan.as, undefined, '越界 AS 兜底为 undefined，不出 remote-as -5')
+  // processId 越界回落 1
+  intent.routing = { ospf: { enabled: true, processId: 99999999, interlinkIp: '169.254.255.1', interlinkPrefix: 31 } }
+  const ospf = planOspf(intent)
+  assert.strictEqual(ospf.processId, 1, '越界 processId 兜底回落 1')
 })
 
 summary()

@@ -1561,6 +1561,17 @@ rdesign ports <project.yaml> [-o 端口表.xlsx]   # 端口使用与余量（每
     这是有意的——骨架的用途是交付底稿，不是一次性刷入；② 单机接入交换机的文件里也会有 M-LAG 段，
     需要读者自己删；③ 口令缺口令时写 `cipher {snmpAuthPassword}`，取代了此前「省略 cipher 参数、命令仍合法」的写法。
 
+
+28. **设备内部编号补齐三层边界防线（REQ-096，2026-11-27，§6.2）**：REQ-094 / REQ-095 处理了 VLAN、MTU、U 数、
+    链路长度、坐标之后，剩余的低优先缺口——设备内部编号（聚合口 / M-LAG / 路由 / VRRP）——本轮补齐。
+    `limits.ts` 新增 11 组范围常量与校验函数；录入侧 `parseSwitchIntent` 与 `validatePlanShape` 报 error，
+    生成侧 `planBundles` / `planOspf` / `planBgp` / `planGateways` / `withBestPracticeDefaults` 归一非法值（越界回落占位符或默认）。
+    **两个易踩点**：① 范围取「协议物理上限」而非文档建议值（本行原备注举例 `trunkId 1-4094`，
+    实取 1-65535）——宁宽勿紧，只拦负数 / 0 / 天文数字，不误拦真实项目值；
+    ② `null` / `undefined` 一律视为「未提供」交给缺项收集，不算越界——意图模板里 `domainId:` 留空解析成 null，
+    若不放宽会把「待填占位」误报成越界错误（实测踩过一次，limits.test.ts 已加回归）。
+    畸形输入（`ports.bundles` 被写成对象）会走 parse-fuzz 用例，录入侧一律先 `Array.isArray` 守卫再遍历，
+    防止 `for (const x of arr.entries())` 在非数组上抛异常。
 ---
 
 ## 13. 后续路线图
@@ -1587,11 +1598,14 @@ rdesign ports <project.yaml> [-o 端口表.xlsx]   # 端口使用与余量（每
 - [ ] Docker Compose 双架构部署
 - [x] 项目删除入口（左侧项目行右端的删除图标 + 二次确认；报清设备/链路/机柜/网段条数）
 - [x] 连线时直接编辑端口（画布点中链路 → 浮层改两端端口，候选 = 型号面板）
-- [ ] 设备内部编号边界限制（REQ-096，未开始）：`trunkId` / `mlagId` / `domainId` / `nodeId` /
-      `systemNumber` / `systemPriority` / `peerLinkTrunkId` / `bundleTrunkId` / `bundleMlagId` / `bgp.as` /
-      `ssh.vtyRange` 等目前在 `limits.ts` 无范围常量、三层都缺。只产出非法命令、不会拖死页面（不像 U 数 / VLAN
-      逐格渲染），优先级低于 REQ-094 / REQ-095 已修字段，按需补三层防线（思路同一：为每个编号定物理范围常量并从
-      `limits.ts` 取）。
+- [x] 设备内部编号边界限制（REQ-096，2026-11-27）：`limits.ts` 新增 11 组范围常量与校验函数——
+`trunkId` / `mlagId` / `domainId` / `nodeId`（含 `systemNumber`）/ `priority`（含 `systemPriority`）/ `peerLinkTrunkId`
+（1-65535）、`bgp.as`（1-4294967295，含 4 字节 ASN）/ `ospf.processId`（1-65535）、`vrrpVrid`（1-255）与
+`vrrpPriority`（1-254，RFC 3768/5798）、`macAgingSeconds`（1-65535）、`ssh.vtyRange`（0-15）。三层防线同
+REQ-094 / REQ-095：录入侧 `parseSwitchIntent` / `validatePlanShape` 报 error、生成侧 `planBundles` /
+`planOspf` / `planBgp` / `planGateways` / `withBestPracticeDefaults` 归一非法值（越界回落占位符或默认，绝不出非法命令）。
+**口径**：范围取「协议物理上限」而非文档建议值，宁宽勿紧——只拦负数 / 0 / 天文数字，不误拦真实项目值；
+`null` / `undefined` 一律视为「未提供」交给缺项收集，不算越界（意图模板里 `domainId:` 留空就是 null）。
 - ⏸ **BOM 到板卡级暂缓 —— RJ 2026-11-27 定调「可以先搁置，这个后续再细化」（REQ-103）**
   范围：按端口速率算光模块（每条链路两端各一个，DAC / 铜缆不算）、按槽位算板卡与子卡，合成可下单的 BOM。
   搁置原因：`model-specs.ts` 只有端口分组（速率 × 数量），没有槽位与板卡规格，算不准必然多报或漏报一批模块，比不做更坏。前置数据（REQ-100 端口使用与余量表）已就绪，细化时直接消费，不另建模型。

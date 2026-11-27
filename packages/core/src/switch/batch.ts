@@ -3,7 +3,10 @@
 
 import { load as yamlLoad } from 'js-yaml'
 import { formatIpv4, inCidr, parseIpCidr, parseIpv4 } from '../ip'
-import { MAX_BATCH_COUNT, MIN_VLAN_ID, MAX_VLAN_ID, isValidVlanId } from '../limits'
+import { MAX_BATCH_COUNT, MIN_VLAN_ID, MAX_VLAN_ID, isValidVlanId,
+  isValidTrunkId, isValidMlagId, isValidMlagDomainId, isValidMlagNodeId,
+  isValidMlagPriority, isValidBgpAs, isValidOspfProcessId, isValidVrrpVrid,
+  isValidVrrpPriority, isValidMacAgingSeconds, isValidVtyRange } from '../limits'
 import type { ValidationIssue } from '../yaml'
 import { generateSwitchDefaults } from './registry'
 import { validatePortPlan } from './plan'
@@ -96,6 +99,62 @@ function issue(message: string, level: ValidationIssue['level'] = 'error'): Vali
   return { level, message }
 }
 
+/**
+ * 校验一段 M-LAG 配置里的内部编号（REQ-096）。组级 `group.mlag` 与节点级 `node.mlag`
+ * 共用同一份结构，抽成助手避免两处各写一遍、改一处漏一处。
+ * `at` 是报错定位前缀（如 `groups[0]（计算接入）` / `第 1 台`）。
+ */
+function validateMlagRange(at: string, mlag: Partial<MlagConfig> | undefined, issues: ValidationIssue[]): void {
+  if (!mlag) return
+  if (mlag.domainId !== undefined && !isValidMlagDomainId(mlag.domainId)) {
+    issues.push(issue(`${at} mlag.domainId 须为 1-65535 的整数（收到 ${String(mlag.domainId)}）`))
+  }
+  if (mlag.priority !== undefined && !isValidMlagPriority(mlag.priority)) {
+    issues.push(issue(`${at} mlag.priority 须为 1-65535 的整数（收到 ${String(mlag.priority)}）`))
+  }
+  if (mlag.systemPriority !== undefined && !isValidMlagPriority(mlag.systemPriority)) {
+    issues.push(issue(`${at} mlag.systemPriority 须为 1-65535 的整数（收到 ${String(mlag.systemPriority)}）`))
+  }
+  if (mlag.systemNumber !== undefined && !isValidMlagNodeId(mlag.systemNumber)) {
+    issues.push(issue(`${at} mlag.systemNumber 须为 0-65535 的整数（收到 ${String(mlag.systemNumber)}）`))
+  }
+  if (mlag.nodeId !== undefined && !isValidMlagNodeId(mlag.nodeId)) {
+    issues.push(issue(`${at} mlag.nodeId 须为 0-65535 的整数（收到 ${String(mlag.nodeId)}）`))
+  }
+  if (mlag.peerLinkTrunkId !== undefined && !isValidTrunkId(mlag.peerLinkTrunkId)) {
+    issues.push(issue(`${at} mlag.peerLinkTrunkId 须为 1-65535 的整数（收到 ${String(mlag.peerLinkTrunkId)}）`))
+  }
+}
+
+/**
+ * 校验端口平面里的聚合口编号 / M-LAG 组号。组级与节点级 ports 同结构，共用一份。
+ */
+function validatePortsRange(at: string, ports: PortsConfig | undefined, issues: ValidationIssue[]): void {
+  if (!ports) return
+  for (const [bi, b] of (ports.bundles ?? []).entries()) {
+    if (b?.trunkId !== undefined && !isValidTrunkId(b.trunkId)) {
+      issues.push(issue(`${at} ports.bundles[${bi}].trunkId 须为 1-65535 的整数（收到 ${String(b.trunkId)}）`))
+    }
+    if (b?.mlagId !== undefined && !isValidMlagId(b.mlagId)) {
+      issues.push(issue(`${at} ports.bundles[${bi}].mlagId 须为 1-65535 的整数（收到 ${String(b.mlagId)}）`))
+    }
+  }
+}
+
+/**
+ * 校验一段 VLAN 定义里的内部编号（id 已由 VLAN 范围单独管，这里管 VRRP 组号/优先级）。
+ * 批量 VLAN（SwitchBatchVlan）与节点 VLAN（VlanDef）都带 vrrpVrid，vrrpPriority 由
+ * vrrpPriorities 数组或节点 vlans 承载，分别在这两处校验。
+ */
+function validateVlanRange(at: string, vlan: VlanDef, issues: ValidationIssue[]): void {
+  if (vlan.vrrpVrid !== undefined && !isValidVrrpVrid(vlan.vrrpVrid)) {
+    issues.push(issue(`${at} vrrpVrid 须为 1-255 的整数（收到 ${String(vlan.vrrpVrid)}）`))
+  }
+  if (vlan.vrrpPriority !== undefined && !isValidVrrpPriority(vlan.vrrpPriority)) {
+    issues.push(issue(`${at} vrrpPriority 须为 1-254 的整数（收到 ${String(vlan.vrrpPriority)}）`))
+  }
+}
+
 function enabled(value: boolean | undefined, fallback: boolean): boolean {
   return value ?? fallback
 }
@@ -161,12 +220,41 @@ function validatePlanShape(plan: SwitchBatchPlan): ValidationIssue[] {
     if (typeof group.routing?.ospf === 'object' && group.routing.ospf.interlinkVlan != null && !isValidVlanId(group.routing.ospf.interlinkVlan)) {
       issues.push(issue(`${at} routing.ospf.interlinkVlan 必须是 ${MIN_VLAN_ID}-${MAX_VLAN_ID} 的整数`))
     }
+    // 设备内部编号范围（REQ-096）：路由进程号 / AS 号、M-LAG 与端口编号、MAC 老化时间
+    if (typeof group.routing?.ospf === 'object' && group.routing.ospf.processId != null && !isValidOspfProcessId(group.routing.ospf.processId)) {
+      issues.push(issue(`${at} routing.ospf.processId 须为 1-65535 的整数（收到 ${String(group.routing.ospf.processId)}）`))
+    }
+    if (group.bgpAs !== undefined && !isValidBgpAs(group.bgpAs)) {
+      issues.push(issue(`${at} bgpAs 须为 1-4294967295 的整数（收到 ${String(group.bgpAs)}）`))
+    }
+    // 组级默认 SSH VTY 范围（plan.defaults.ssh 由 batch 层透传给逐台意图）
+    if (plan.defaults?.ssh?.vtyRange !== undefined && !isValidVtyRange(plan.defaults.ssh.vtyRange)) {
+      issues.push(issue('defaults.ssh.vtyRange 非法：start/end 须为 0-15 的整数且 start ≤ end'))
+    }
+    if (plan.defaults?.l2?.macAgingSeconds !== undefined && !isValidMacAgingSeconds(plan.defaults.l2.macAgingSeconds)) {
+      issues.push(issue(`defaults.l2.macAgingSeconds 须为 1-65535 的整数（收到 ${String(plan.defaults.l2.macAgingSeconds)}）`))
+    }
+    validateMlagRange(at, group.mlag, issues)
+    validatePortsRange(at, group.ports, issues)
+    // 逐台节点级覆盖：组级给默认、节点级可改，两处都要校验
+    ;(group.nodes ?? []).forEach((node, ni) => {
+      const nat = `${at} 第 ${ni + 1} 台`
+      validateMlagRange(nat, node?.mlag, issues)
+      validatePortsRange(nat, node?.ports, issues)
+      // 节点级 VLAN 覆盖（含 vrrpVrid / vrrpPriority）
+      for (const [vi, vlan] of (node?.vlans ?? []).entries()) validateVlanRange(`${nat} vlans[${vi}]`, vlan, issues)
+    })
     for (const [vi, vlan] of (group.vlans ?? []).entries()) {
       if (vlan.ips && vlan.ips.length !== group.count) issues.push(issue(`${at} vlans[${vi}].ips 数量必须等于 count`))
       if (vlan.vrrpPriorities && vlan.vrrpPriorities.length !== group.count) issues.push(issue(`${at} vlans[${vi}].vrrpPriorities 数量必须等于 count`))
       if (vlan.cidr && !parseIpCidr(vlan.cidr)) issues.push(issue(`${at} vlans[${vi}].cidr 非法`))
       for (const ip of [...(vlan.ips ?? []), ...(vlan.vrrpVirtualIp ? [vlan.vrrpVirtualIp] : [])]) {
         if (vlan.cidr && !inCidr(ip, vlan.cidr)) issues.push(issue(`${at} VLAN ${vlan.id} 地址 ${ip} 不在 ${vlan.cidr} 内`))
+      }
+      // 批量 VLAN 的 vrrpVrid 与逐台 vrrpPriorities 数组：数组元素逐个校验
+      validateVlanRange(`${at} vlans[${vi}]`, vlan, issues)
+      for (const pri of vlan.vrrpPriorities ?? []) {
+        if (!isValidVrrpPriority(pri)) issues.push(issue(`${at} vlans[${vi}].vrrpPriorities 含越界值 ${String(pri)}（须为 1-254 的整数）`))
       }
     }
   }

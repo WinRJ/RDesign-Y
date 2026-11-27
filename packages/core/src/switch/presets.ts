@@ -17,6 +17,11 @@ import type {
 import { SNMP_TEMPLATE_MISSING, routingEnabled } from './types'
 import { placeholderOf } from './placeholder'
 import { vlansForRoles } from './best-practice'
+import {
+  isValidMlagDomainId, isValidMlagNodeId, isValidMlagPriority, isValidTrunkId,
+  isValidMacAgingSeconds, isValidVtyRange, isValidOspfProcessId, isValidBgpAs,
+  isValidVrrpVrid, isValidVrrpPriority,
+} from '../limits'
 
 /** 未提供参数的统一占位符；全文可 grep，刷入前必须清零 */
 export const TODO = '<待补充>'
@@ -221,20 +226,70 @@ export function defaultBgpAs(role: SwitchIntent['role'], plane: SwitchIntent['pl
   return 65200
 }
 
-/** 只在字段缺失时填最佳实践基线，显式值（包括真实项目导入值）永远优先。 */
+/**
+ * 只在字段缺失时填最佳实践基线，显式值（包括真实项目导入值）永远优先。
+ *
+ * REQ-096 生成侧兜底：这是所有生成器消费前的统一归一层。生成器直接读
+ * `macAgingSeconds` / `peerLinkTrunkId` / `systemPriority` / `systemNumber` / `nodeId`
+ * 并用 `?? PRESET` 兜底，但 `??` 只处理 undefined，拦不住「显式给了 0 / 负数 / 天文数字」。
+ * 这里把越界值归回 undefined，让 `?? PRESET` 自然回落合法默认；录入侧（parseSwitchIntent /
+ * batch）已报 error，生成侧只保证脏数据绕过来时绝不出非法命令。
+ */
 export function withBestPracticeDefaults(intent: SwitchIntent): SwitchIntent {
   const withVlans = withStructuralVlans(intent)
   const bgp = withVlans.routing?.bgp
   const ospf = withVlans.routing?.ospf
   const mlag = withVlans.mlag
+  // M-LAG 内部编号：越界值归 undefined（domainId 由下面的基线补齐层接手）
+  const mlagSanitized = mlag
+    ? {
+        domainId: DEFAULT_MLAG_DOMAIN,
+        ...mlag,
+        ...(isValidMlagDomainId(mlag.domainId) ? {} : { domainId: DEFAULT_MLAG_DOMAIN }),
+        peerLinkTrunkId: isValidTrunkId(mlag.peerLinkTrunkId) ? mlag.peerLinkTrunkId : undefined,
+        systemNumber: isValidMlagNodeId(mlag.systemNumber) ? mlag.systemNumber : undefined,
+        nodeId: isValidMlagNodeId(mlag.nodeId) ? mlag.nodeId : undefined,
+        priority: isValidMlagPriority(mlag.priority) ? mlag.priority : undefined,
+        systemPriority: isValidMlagPriority(mlag.systemPriority) ? mlag.systemPriority : undefined,
+      }
+    : undefined
+  // 生成器直接读的其余编号：MAC 老化时间越界回落 PRESET.macAgingSeconds
+  const l2 = withVlans.l2
+    ? { ...withVlans.l2, macAgingSeconds: isValidMacAgingSeconds(withVlans.l2.macAgingSeconds) ? withVlans.l2.macAgingSeconds : undefined }
+    : undefined
+  // SSH VTY 范围整体非法时归 undefined，生成器回落 PRESET.vtyStart/vtyEnd
+  const ssh = withVlans.ssh
+    ? { ...withVlans.ssh, vtyRange: isValidVtyRange(withVlans.ssh.vtyRange) ? withVlans.ssh.vtyRange : undefined }
+    : undefined
+  // VLAN-IF 网关侧：vrrpVrid / vrrpPriority 越界归 undefined（gateway.ts 会再兜 vrrpVrid，这里一并清）
+  const vlansSanitized = withVlans.vlans?.map((v) => ({
+    ...v,
+    vrrpVrid: isValidVrrpVrid(v.vrrpVrid) ? v.vrrpVrid : undefined,
+    vrrpPriority: isValidVrrpPriority(v.vrrpPriority) ? v.vrrpPriority : undefined,
+  }))
   return {
     ...withVlans,
-    mlag: mlag ? { domainId: DEFAULT_MLAG_DOMAIN, ...mlag } : undefined,
+    mlag: mlagSanitized,
+    l2,
+    ssh,
+    vlans: vlansSanitized,
     routing: withVlans.routing
       ? {
           ...withVlans.routing,
-          bgp: bgp ? { ...bgp, as: bgp.as ?? defaultBgpAs(withVlans.role, withVlans.plane) } : undefined,
-          ospf: ospf ? { ...ospf, interlinkVlan: ospf.interlinkVlan ?? DEFAULT_OSPF_VLAN } : undefined,
+          bgp: bgp
+            ? {
+                ...bgp,
+                as: isValidBgpAs(bgp.as) ? (bgp.as ?? defaultBgpAs(withVlans.role, withVlans.plane)) : undefined,
+                peers: bgp.peers?.map((p) => ({ ...p, as: isValidBgpAs(p.as) ? p.as : undefined })),
+              }
+            : undefined,
+          ospf: ospf
+            ? {
+                ...ospf,
+                processId: isValidOspfProcessId(ospf.processId) ? ospf.processId : undefined,
+                interlinkVlan: ospf.interlinkVlan ?? DEFAULT_OSPF_VLAN,
+              }
+            : undefined,
         }
       : undefined,
   }

@@ -13,7 +13,9 @@
 
 import { sameSubnet } from '../ip'
 import { describePanel, resolvePanel } from './panel'
-import { isValidVlanId } from '../limits'
+import { isValidVlanId, isValidTrunkId, isValidMlagId, isValidBgpAs, isValidOspfProcessId,
+  isValidVrrpVrid, isValidVrrpPriority, isValidMacAgingSeconds, isValidMlagDomainId,
+  isValidMlagNodeId } from '../limits'
 import type { BgpPeer, NetPlane, PortBundle, SwitchIntent } from './types'
 
 // 同网段判定上移到 core/src/ip.ts 与 LLD、YAML 校验共用。
@@ -33,7 +35,7 @@ export interface PlannedBundle {
   pvid?: number
 }
 
-/** 聚合口归一：补 allowVlans 默认值与排序，其余原样保留 */
+/** 聚合口归一：补 allowVlans 默认值与排序，非法编号过滤掉（绝不出非法命令） */
 export function planBundles(intent: SwitchIntent): PlannedBundle[] {
   // 过滤非法 VLAN（负数 / 越界）：脏数据若绕过 intent 校验进到规划层，
   // 这里不能把它写成「trunk permit vlan -1」——非法命令刷进设备直接报错。
@@ -41,15 +43,21 @@ export function planBundles(intent: SwitchIntent): PlannedBundle[] {
     .map((v) => v.id)
     .filter((v) => isValidVlanId(v))
     .sort((a, b) => a - b)
-  return (intent.ports?.bundles ?? []).map((b: PortBundle) => {
+  // 聚合口编号与 M-LAG 组号同理：负数 / 0 会原样拼进 Eth-Trunk <id> 等命令，
+  // 录入侧已拦过，这里再兜底——脏数据若从旧 localStorage 或手写 YAML 绕过进来，绝不输出。
+  return (intent.ports?.bundles ?? [])
+    .filter((b) => b.trunkId === undefined || isValidTrunkId(b.trunkId))
+    .map((b: PortBundle) => {
     const allowVlans = (b.allowVlans?.length ? [...b.allowVlans] : deviceVlans)
       .filter((v) => isValidVlanId(v))
       .sort((x, y) => x - y)
+    // mlagId 非法时按「未给出」处理：让规划层只出单机聚合、不出 dfs-group 非法命令
+    const validMlagId = b.mlagId !== undefined && isValidMlagId(b.mlagId) ? b.mlagId : undefined
     return {
       trunkId: b.trunkId,
       description: b.description,
       memberPorts: [...(b.memberPorts ?? [])],
-      mlagId: b.mlagId,
+      mlagId: validMlagId,
       mode: b.mode ?? 'trunk',
       allowVlans,
       // pvid 非法时按「未给出」处理：不猜，也不输出「trunk pvid vlan -1」
@@ -138,10 +146,12 @@ export function planOspf(intent: SwitchIntent): OspfPlan {
   for (const c of o?.networks ?? []) push(parseCidr(c))
   return {
     enabled: o?.enabled === true,
-    processId: o?.processId ?? 1,
+    // processId 非法时回落 1（参考模板基线），绝不出 `router ospf -5`
+    processId: o?.processId !== undefined && isValidOspfProcessId(o.processId) ? o.processId : 1,
     area: o?.area ?? '0.0.0.0',
     routerId: o?.routerId ?? intent.loopback?.ip,
-    interlinkVlan: o?.interlinkVlan,
+    // 互联 VLAN 非法时按「未给出」处理：生成器写 {interlinkVlan} 占位，不出 Vlanif99999
+    interlinkVlan: o?.interlinkVlan !== undefined && isValidVlanId(o.interlinkVlan) ? o.interlinkVlan : undefined,
     interlinkIp: o?.interlinkIp,
     interlinkPrefix: o?.interlinkPrefix,
     networks,
@@ -166,14 +176,19 @@ export interface BgpPlan {
  */
 export function planBgp(intent: SwitchIntent): BgpPlan {
   const b = intent.routing?.bgp
-  const as = b?.as
+  // 本机 AS 非法时按「未给出」处理：返回 undefined 让生成器写 {bgpAs} 占位，
+  // 绝不把 -5 / 0 / 天文数字原样拼进 `router bgp <as>` 刷进设备。
+  const as = b?.as !== undefined && isValidBgpAs(b.as) ? b.as : undefined
   const peers = b?.peers ?? []
   const ibgp: BgpPeer[] = []
   const ebgp: BgpPeer[] = []
   for (const p of peers) {
-    const isInternal = p.internal ?? (as !== undefined && p.as === as)
-    if (isInternal) ibgp.push({ ...p, internal: true })
-    else ebgp.push({ ...p, internal: false })
+    // 邻居对端 AS 非法时置 undefined：生成器会输出 {bgpPeerAs} 占位，不出 `remote-as -5`
+    const peerAs = p.as !== undefined && isValidBgpAs(p.as) ? p.as : undefined
+    const normalized: BgpPeer = { ...p, as: peerAs }
+    const isInternal = p.internal ?? (as !== undefined && peerAs === as)
+    if (isInternal) ibgp.push({ ...normalized, internal: true })
+    else ebgp.push({ ...normalized, internal: false })
   }
 
   const networks: PlannedNetwork[] = []

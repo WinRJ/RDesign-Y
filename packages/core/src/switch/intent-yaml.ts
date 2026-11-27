@@ -16,7 +16,25 @@ import {
 } from './types'
 import { defaultPlaneOfRole, isSlotValid, unexpectedVlans } from './best-practice'
 import { parseHostname } from './naming'
-import { MIN_VLAN_ID, MAX_VLAN_ID, isValidVlanId, MIN_MTU, MAX_MTU, isValidMtu } from '../limits'
+import {
+  MIN_VLAN_ID,
+  MAX_VLAN_ID,
+  isValidVlanId,
+  MIN_MTU,
+  MAX_MTU,
+  isValidMtu,
+  isValidTrunkId,
+  isValidMlagId,
+  isValidMlagDomainId,
+  isValidMlagNodeId,
+  isValidMlagPriority,
+  isValidBgpAs,
+  isValidOspfProcessId,
+  isValidVrrpVrid,
+  isValidVrrpPriority,
+  isValidMacAgingSeconds,
+  isValidVtyRange,
+} from '../limits'
 import type { ValidationIssue } from '../yaml'
 
 /**
@@ -112,6 +130,68 @@ export function parseSwitchIntent(text: string): { intent?: SwitchIntent; issues
           })
         }
       })
+    }
+  }
+  // ---------- 设备内部编号范围（REQ-096） ----------
+  // 这些编号 / id / 优先级会原样拼进设备命令（如 `interface Vlanif99999`、`router bgp -5`、
+  // `m-lag system-priority 0`），设备直接拒绝。录入侧拦掉，比生成完再让现场发现强。
+  if (it.ssh?.vtyRange !== undefined && !isValidVtyRange(it.ssh.vtyRange)) {
+    issues.push({ level: 'error', message: 'ssh.vtyRange 非法：start/end 须为 0-15 的整数且 start ≤ end' })
+  }
+  if (it.mlag?.domainId !== undefined && !isValidMlagDomainId(it.mlag.domainId)) {
+    issues.push({ level: 'error', message: `mlag.domainId 须为 1-65535 的整数（收到 ${it.mlag.domainId}）` })
+  }
+  if (it.mlag?.systemNumber !== undefined && !isValidMlagNodeId(it.mlag.systemNumber)) {
+    issues.push({ level: 'error', message: `mlag.systemNumber 须为 0-65535 的整数（收到 ${it.mlag.systemNumber}）` })
+  }
+  if (it.mlag?.nodeId !== undefined && !isValidMlagNodeId(it.mlag.nodeId)) {
+    issues.push({ level: 'error', message: `mlag.nodeId 须为 0-65535 的整数（收到 ${it.mlag.nodeId}）` })
+  }
+  if (it.mlag?.priority !== undefined && !isValidMlagPriority(it.mlag.priority)) {
+    issues.push({ level: 'error', message: `mlag.priority 须为 1-65535 的整数（收到 ${it.mlag.priority}）` })
+  }
+  if (it.mlag?.systemPriority !== undefined && !isValidMlagPriority(it.mlag.systemPriority)) {
+    issues.push({ level: 'error', message: `mlag.systemPriority 须为 1-65535 的整数（收到 ${it.mlag.systemPriority}）` })
+  }
+  if (it.l2?.macAgingSeconds !== undefined && !isValidMacAgingSeconds(it.l2.macAgingSeconds)) {
+    issues.push({ level: 'error', message: `l2.macAgingSeconds 须为 1-65535 的整数（收到 ${it.l2.macAgingSeconds}）` })
+  }
+  if (it.routing?.ospf?.processId !== undefined && !isValidOspfProcessId(it.routing.ospf.processId)) {
+    issues.push({ level: 'error', message: `routing.ospf.processId 须为 1-65535 的整数（收到 ${it.routing.ospf.processId}）` })
+  }
+  if (it.routing?.bgp?.as !== undefined && !isValidBgpAs(it.routing.bgp.as)) {
+    issues.push({ level: 'error', message: `routing.bgp.as 须为 1-4294967295 的整数（收到 ${it.routing.bgp.as}）` })
+  }
+  // 聚合口编号 / M-LAG 组号：trunkId 拼进 Eth-Trunk <id>，mlagId 拼进 dfs-group m-lag <id>
+  // 畸形输入（ports.bundles 被写成对象 / 字符串）一律不抛：先判 Array.isArray 再遍历，
+  // 类型不对时结构校验上方已报「缺少 memberPorts 数组」，这里不再重复处理。
+  if (Array.isArray(it.ports?.bundles)) {
+    for (const [i, b] of it.ports.bundles.entries()) {
+      if (b?.trunkId !== undefined && !isValidTrunkId(b.trunkId)) {
+        issues.push({ level: 'error', message: `ports.bundles[${i}].trunkId 须为 1-65535 的整数（收到 ${b.trunkId}）` })
+      }
+      if (b?.mlagId !== undefined && !isValidMlagId(b.mlagId)) {
+        issues.push({ level: 'error', message: `ports.bundles[${i}].mlagId 须为 1-65535 的整数（收到 ${b.mlagId}）` })
+      }
+    }
+  }
+  // BGP 邻居的对端 AS：同样走 ASN 范围防线
+  if (Array.isArray(it.routing?.bgp?.peers)) {
+    for (const [i, p] of it.routing.bgp.peers.entries()) {
+      if (p?.as !== undefined && !isValidBgpAs(p.as)) {
+        issues.push({ level: 'error', message: `routing.bgp.peers[${i}].as 须为 1-4294967295 的整数（收到 ${p.as}）` })
+      }
+    }
+  }
+  // VLAN-IF 网关的 VRRP 组号 / 优先级：RFC 3768/5798 定 1-255（vrid）与 1-254（priority）
+  if (Array.isArray(it.vlans)) {
+    for (const [i, v] of it.vlans.entries()) {
+      if (v?.vrrpVrid !== undefined && !isValidVrrpVrid(v.vrrpVrid)) {
+        issues.push({ level: 'error', message: `vlans[${i}].vrrpVrid 须为 1-255 的整数（收到 ${v.vrrpVrid}）` })
+      }
+      if (v?.vrrpPriority !== undefined && !isValidVrrpPriority(v.vrrpPriority)) {
+        issues.push({ level: 'error', message: `vlans[${i}].vrrpPriority 须为 1-254 的整数（收到 ${v.vrrpPriority}）` })
+      }
     }
   }
   if (it.ports !== undefined && typeof it.ports !== 'object') {
