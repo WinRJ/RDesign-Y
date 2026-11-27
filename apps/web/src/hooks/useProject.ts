@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import type { Project } from '@rdesign/core'
-import { sampleProject, uid } from '@rdesign/core'
+import { DEFAULT_AZ_ID, DEFAULT_REGION_ID, defaultSite, sampleProject, uid } from '@rdesign/core'
 
 const PROJECTS_KEY = 'rdesign.projects.v1'
 const CURRENT_KEY = 'rdesign.current.v1'
@@ -20,13 +20,12 @@ interface ProjectsState {
 }
 
 function createEmptyProject(name: string): Project {
-  // 带一个默认 Region / AZ：机柜必须挂在 AZ 上，空着会让每台机柜都报「引用了不存在的 AZ」，
-  // 而新建项目的人第一步就是建机柜——先给一个可改的默认层级，比让人先去建 AZ 更顺。
+  // 预置 Region0 / AZ0（定义在 core 的 site.ts）：机柜必须挂在 AZ 上，空着会让每台机柜
+  // 都报「引用了不存在的 AZ」，而新建项目的人第一步就是建机柜。
   return {
     version: 1,
     name,
-    regions: [{ id: 'region-default', name: '默认 Region' }],
-    azs: [{ id: 'az-default', name: '默认 AZ', region: 'region-default' }],
+    ...defaultSite(),
     racks: [],
     devices: [],
     links: [],
@@ -42,10 +41,15 @@ function loadInitial(): ProjectsState {
       const projects = JSON.parse(raw) as Record<string, Project>
       // 迁移旧数据：补充 Region/AZ 层级字段
       for (const p of Object.values(projects)) {
-        if (!Array.isArray(p.regions)) p.regions = [{ id: 'region-default', name: '默认 Region' }]
-        if (!Array.isArray(p.azs)) p.azs = [{ id: 'az-default', name: '默认 AZ', region: p.regions[0]?.id ?? 'region-default' }]
+        const site = defaultSite()
+        if (!Array.isArray(p.regions)) p.regions = site.regions
+        // 已有 Region 但没有 AZ 的老项目：AZ 挂到第一个 Region，不要凭空再造一个 Region0，
+        // 否则项目里会同时存在用户自己建的 Region 和一个从未用过的占位 Region。
+        if (!Array.isArray(p.azs)) {
+          p.azs = [{ ...site.azs[0], region: p.regions[0]?.id ?? DEFAULT_REGION_ID }]
+        }
         for (const r of p.racks) {
-          if (!r.az) r.az = p.azs[0]?.id ?? 'az-default'
+          if (!r.az) r.az = p.azs[0]?.id ?? DEFAULT_AZ_ID
         }
         // 网段表是后加的字段：旧数据补空数组，让表单能直接添加，而不是 undefined.map 崩掉
         if (!Array.isArray(p.networks)) p.networks = []

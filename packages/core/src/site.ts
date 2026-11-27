@@ -13,7 +13,7 @@
 //
 // 本模块全是纯函数：输入 Project，返回新的 Project（或分组视图），不碰 DOM 与存储。
 
-import type { Datacenter, Project, Rack } from './model'
+import type { AZ, Datacenter, Project, Rack, Region } from './model'
 
 export interface DatacenterGroup {
   /** 所属 AZ id；'' 表示机柜引用了不存在的 AZ（校验会报 error，界面仍要显示出来） */
@@ -259,6 +259,36 @@ export function roomOf(project: Project, rack: Rack | undefined): string | undef
  * 写机房房间号（空字符串即清掉）。目录里没有这个机房时顺手登记，
  * 否则「填了房间号但机房不在目录里」会变成一条谁也读不到的数据。
  */
+/**
+ * 新建项目的默认站点层级 id。
+ *
+ * 导出来给迁移与测试用：新建与迁移必须指向同一组 id，各写一份必然漂移
+ * （迁移里写 `region-default`、创建里写 `region-0`，老项目补出来的 AZ 就挂错 Region）。
+ */
+export const DEFAULT_REGION_ID = 'region-0'
+export const DEFAULT_AZ_ID = 'az-0'
+
+/**
+ * 新建项目时预置的站点层级：`Region0` → `AZ0`。
+ *
+ * 为什么必须有：机柜的 `az` 是必填引用，空层级会让每台机柜都报
+ * 「引用了不存在的 AZ」，而新建项目的人第一步就是建机柜。
+ *
+ * 为什么叫 `Region0` / `AZ0` 而不是「默认 Region」/「默认 AZ」：
+ *  · LLD 的命名规范是 `<Region>-AZ<序号>`，中文占位名进不了规范，导出前必须逐个改；
+ *  · `Region0` 一眼就是占位，不会像「华北」那样被当成真实规划事实印进交付物——
+ *    默认值一旦长得像真数据，就会有人不改直接交付（数据诚实红线）。
+ *  · 全 ASCII，可直接进设备主机名与交换机命名的区域段，不必等改名。
+ *
+ * 每次返回新对象：调用方会直接往里 push，共享引用会让两个项目串数据。
+ */
+export function defaultSite(): { regions: Region[]; azs: AZ[] } {
+  return {
+    regions: [{ id: DEFAULT_REGION_ID, name: 'Region0' }],
+    azs: [{ id: DEFAULT_AZ_ID, name: 'AZ0', region: DEFAULT_REGION_ID }],
+  }
+}
+
 export function setDatacenterRoom(project: Project, az: string, name: string, room: string): Project {
   const t = name.trim()
   if (!t || !az) return project

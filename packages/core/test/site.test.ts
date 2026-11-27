@@ -6,7 +6,8 @@
 import { section, summary, test } from './harness'
 import assert from 'node:assert'
 import type { Project, Rack } from '../src/model'
-import { datacenterGroups, datacentersOfAz, ensureDatacenter, rackTree, removeAz, removeDatacenter, renameDatacenter } from '../src/site'
+import { DEFAULT_AZ_ID, DEFAULT_REGION_ID, datacenterGroups, datacentersOfAz, defaultSite, ensureDatacenter, rackTree, removeAz, removeDatacenter, renameDatacenter } from '../src/site'
+import { validateProject } from '../src/yaml'
 
 function rack(id: string, az: string, datacenter?: string): Rack {
   return { id, name: id, units: 42, az, datacenter }
@@ -184,6 +185,49 @@ test('删不存在的 AZ：原样返回，不误伤别的 AZ 的机柜', () => {
   const missing = removeAz(p, 'nope')
   assert.deepStrictEqual(missing.project.racks.map((x) => x.id), ['K1'])
   assert.deepStrictEqual(missing.project.datacenters, [{ name: 'A 楼', az: 'a1' }])
+})
+
+section('新建项目的默认层级')
+
+test('默认预置 Region0 → AZ0，AZ 挂在 Region0 下', () => {
+  const s = defaultSite()
+  assert.deepStrictEqual(s.regions, [{ id: DEFAULT_REGION_ID, name: 'Region0' }])
+  assert.strictEqual(s.azs.length, 1)
+  assert.strictEqual(s.azs[0].name, 'AZ0')
+  assert.strictEqual(s.azs[0].id, DEFAULT_AZ_ID)
+  assert.strictEqual(s.azs[0].region, s.regions[0].id)
+})
+
+test('两次调用互不影响：调用方往数组里 push 不会串项目', () => {
+  const a = defaultSite()
+  a.regions.push({ id: 'r-x', name: 'X' })
+  a.azs[0].name = '被改了'
+  const b = defaultSite()
+  assert.strictEqual(b.regions.length, 1)
+  assert.strictEqual(b.azs[0].name, 'AZ0')
+})
+
+test('默认名可直接进 LLD 命名规范：ASCII、无空白', () => {
+  // 占位名一旦带中文或空格，`<Region>-AZ<序号>` 与主机名的区域段就得先改名才能用
+  const s = defaultSite()
+  for (const n of [s.regions[0].name, s.azs[0].name]) {
+    assert.match(n, /^[A-Za-z0-9-]+$/)
+  }
+})
+
+test('只有默认层级的空项目通过校验：默认值不能自己就是非法数据', () => {
+  const p: Project = {
+    version: 1,
+    name: '新项目',
+    ...defaultSite(),
+    racks: [],
+    devices: [],
+    links: [],
+    networks: [],
+  }
+  const issues = validateProject(p)
+  assert.deepStrictEqual(issues.filter((i) => i.level === 'error'), [])
+  assert.deepStrictEqual(issues.filter((i) => i.message.includes('Region')), [])
 })
 
 summary()
