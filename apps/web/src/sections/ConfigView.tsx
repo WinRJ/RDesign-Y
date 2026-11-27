@@ -1,29 +1,23 @@
-// 配置脚本视图：三个通道，产物用途不同，别混着看
+// 配置脚本视图：一台设备一份配置，数据来自项目本身
 //
-// ① 链路配置（link）：按 Project 里的链路推每个接口的 access/trunk、VLAN、描述。
-//    只覆盖接口层，只有华为 VRP 有模板（vendors/huawei.ts）。
-// ② 设备级默认配置（default）：吃一份交换机意图 YAML，生成整机默认标准配置
-//    （管理平面 / AAA / SSH / SNMPv3 / VLAN / 二层防护 / M-LAG / 端口 / 路由）。
-//    与 CLI `rdesign switch` 走同一个 generateSwitchDefaults，五厂商都支持。
-// ③ 批量规划生成（batch）：地址池 + 设备组按数量展开，复用同一五厂商生成器。
+// 为什么只有「设备配置」一个主入口（2026-11-27 按 RJ 确认，设计见 §9.6）：
+// 此前是「链路配置」与「设备级默认配置」两个 tab，都产出“某台交换机的配置”，
+// 但一个从项目连线推导、只有接口层（无聚合口/三层口/M-LAG），另一个吃手写意图 YAML、
+// 有整机 11 段却不知道项目里实际连了什么线。交付时得把两份手工拼起来，还得自己核对 VLAN。
+// 现在统一走：项目 → deriveIntents（派生意图）→ 补最佳实践基线 → 整机生成器。
+// 链路配置的能力（按链路出接口）并入「端口平面」段，没有丢。
 //
-// 共同约束：最佳实践只补缺失的可编辑基线；IP、端口、口令不编造，意图有 error 时不生成，
-// 因为半份配置刷到设备上比没有更危险。
+// 派生的意图不出现在主界面上，收进「编辑意图」抽屉：派生值可覆盖，覆盖只存内存，
+// 关掉抽屉回到派生值——项目数据是唯一事实源，手改只是临时覆盖，不该悄悄写成第二份台账。
 
-import { useEffect, useMemo, useState } from 'react'
-import type { Device, Project } from '@rdesign/core'
+import { useMemo, useState } from 'react'
+import type { Project } from '@rdesign/core'
 import {
-  buildContext,
   collectMissing,
-  findVendorOption,
+  deriveIntents,
   generateSwitchDefaults,
-  getCategoryByType,
-  getProfile,
-  getSwitchGenerator,
+  intentToYaml,
   parseSwitchIntent,
-  registeredVendors,
-  switchIntentTemplate,
-  vendorCapability,
   withBestPracticeDefaults,
 } from '@rdesign/core'
 import SwitchBatchPanel from './SwitchBatchPanel'
@@ -32,84 +26,72 @@ import { downloadFile } from '@/lib/export'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { Copy, Download, Check, RotateCcw } from 'lucide-react'
+import { Check, Copy, Download, Pencil, RotateCcw } from 'lucide-react'
 
-/** device.vendor 可能是模板 id（huawei）也可能是历史 YAML 里的中文名（华为），统一取模板 id */
-function vendorIdOf(device: Device): string | undefined {
-  const option = findVendorOption(getCategoryByType(device.type), device.vendor)
-  return option?.vendorId ?? device.vendor
+export default function ConfigView({ project }: { project: Project }) {
+  const [mode, setMode] = useState<'device' | 'batch'>('device')
+
+  return (
+    <div className="flex h-full flex-col p-4">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <Tabs value={mode} onValueChange={(v) => setMode(v as 'device' | 'batch')}>
+          <TabsList>
+            <TabsTrigger value="device" className="font-mono text-xs">
+              设备配置
+            </TabsTrigger>
+            <TabsTrigger value="batch" className="font-mono text-xs">
+              批量规划生成
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+      </div>
+
+      {mode === 'batch' ? (
+        <div className="-m-4 min-h-0 flex-1">
+          <SwitchBatchPanel projectName={project.name} />
+        </div>
+      ) : (
+        <div className="-mt-1 min-h-0 flex-1">
+          <DeviceConfigPanel project={project} />
+        </div>
+      )}
+    </div>
+  )
 }
 
-/**
- * 单台设备的链路配置文本。
- * 没有「链路/端口配置」模板时不静默回落华为，而是说明该厂商已支持到哪一层。
- */
-function renderDevice(project: Project, device: Device): { text: string; supported: boolean } {
-  const option = findVendorOption(getCategoryByType(device.type), device.vendor)
-  const vendorId = vendorIdOf(device)
-  const label = option?.vendor ?? device.vendor ?? '未填写'
-
-  const profile = getProfile(vendorId)
-  if (profile) return { text: profile.generate(buildContext(project, device)), supported: true }
-
-  const switchGen = getSwitchGenerator(vendorId)
-  if (vendorCapability(vendorId) === 'switch-only' && switchGen) {
-    return {
-      supported: false,
-      text: [
-        `# 设备 ${device.name}：厂商「${switchGen.label}」暂无“链路/端口配置”模板`,
-        '# 该厂商已支持设备级默认标准配置（管理平面 / AAA / SSH / SNMPv3 / VLAN / 二层防护 / M-LAG / 端口 / 路由）',
-        '# 请切到上方「设备级默认配置」通道，填意图文件后生成',
-      ].join('\n'),
-    }
-  }
-  return {
-    supported: false,
-    text: [
-      `# 设备 ${device.name}：厂商「${label}」暂无配置模板`,
-      `# 目前有链路/端口配置模板的厂商：${registeredVendors().join(' / ')}`,
-    ].join('\n'),
-  }
-}
-
-const INTENT_STORAGE_KEY = 'rdesign:switch-intent'
-
-/** 设备级默认标准配置通道：意图 YAML → 生成，与 CLI `switch` 完全同一条代码路径 */
-function SwitchDefaultsPanel({ project }: { project: Project }) {
-  const [yaml, setYaml] = useState<string>(() => {
-    try {
-      return localStorage.getItem(INTENT_STORAGE_KEY) ?? switchIntentTemplate()
-    } catch {
-      return switchIntentTemplate()
-    }
-  })
+/** 单台设备的整份配置：派生意图 → 生成 → 平面目录跳转；意图可临时改写 */
+function DeviceConfigPanel({ project }: { project: Project }) {
+  const derived = useMemo(() => deriveIntents(project), [project])
+  const [activeName, setActiveName] = useState<string | null>(null)
+  /** 意图覆盖：hostname → YAML。只存内存，清掉即回到派生值 */
+  const [overrides, setOverrides] = useState<Record<string, string>>({})
+  const [showIntent, setShowIntent] = useState(false)
   const [copied, setCopied] = useState(false)
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(INTENT_STORAGE_KEY, yaml)
-    } catch {
-      /* 隐私模式下 localStorage 不可用，忽略 */
-    }
-  }, [yaml])
+  const names = derived.intents.map((i) => i.hostname)
+  const currentName = activeName && names.includes(activeName) ? activeName : (names[0] ?? null)
+  const base = derived.intents.find((i) => i.hostname === currentName)
+  const device = project.devices.find((d) => d.name === currentName)
+  const derivedYaml = useMemo(() => (base ? intentToYaml(base) : ''), [base])
+  const yaml = currentName && overrides[currentName] !== undefined ? overrides[currentName]! : derivedYaml
+  const edited = currentName !== null && overrides[currentName] !== undefined
 
-  const parsed = useMemo(() => parseSwitchIntent(yaml), [yaml])
-  const errors = parsed.issues.filter((i) => i.level === 'error')
-  const warnings = parsed.issues.filter((i) => i.level === 'warn')
+  const parsed = useMemo(() => (yaml.trim() ? parseSwitchIntent(yaml) : null), [yaml])
+  const errors = parsed?.issues.filter((i) => i.level === 'error') ?? []
+  const warnings = parsed?.issues.filter((i) => i.level === 'warn') ?? []
 
   const generated = useMemo(() => {
-    if (!parsed.intent || errors.length > 0) return null
+    if (!parsed?.intent || errors.length > 0) return null
     try {
-      // 与 CLI 一致：意图未给 VLAN 清单时，按最佳实践归属推导
       return generateSwitchDefaults(withBestPracticeDefaults(parsed.intent))
     } catch (err) {
       return `# 生成失败：${(err as Error).message}`
     }
-  }, [parsed.intent, errors.length])
+  }, [parsed?.intent, errors.length])
 
   const missing = useMemo(
-    () => (parsed.intent && errors.length === 0 ? collectMissing(withBestPracticeDefaults(parsed.intent)) : []),
-    [parsed.intent, errors.length],
+    () => (parsed?.intent && errors.length === 0 ? collectMissing(withBestPracticeDefaults(parsed.intent)) : []),
+    [parsed?.intent, errors.length],
   )
 
   const copy = async () => {
@@ -119,144 +101,149 @@ function SwitchDefaultsPanel({ project }: { project: Project }) {
     setTimeout(() => setCopied(false), 1500)
   }
 
-  const hostname = parsed.intent?.hostname ?? 'switch-intent'
+  const downloadAll = () => {
+    const parts: string[] = []
+    for (const item of derived.intents) {
+      const y = overrides[item.hostname] ?? intentToYaml(item)
+      const p = parseSwitchIntent(y)
+      if (!p.intent || p.issues.some((i) => i.level === 'error')) continue
+      try {
+        parts.push(generateSwitchDefaults(withBestPracticeDefaults(p.intent)))
+      } catch {
+        /* 单台失败不影响其余：失败的那台在列表里仍能看到原因 */
+      }
+    }
+    if (parts.length > 0) downloadFile(`${project.name}-交换机配置汇总.txt`, parts.join('\n\n\n'))
+  }
+
+  const setYaml = (next: string) => {
+    if (!currentName) return
+    setOverrides((prev) => ({ ...prev, [currentName]: next }))
+  }
+
+  if (project.devices.filter((d) => d.type === 'switch').length === 0) {
+    return (
+      <p className="text-muted-foreground p-4 font-mono text-xs">
+        当前项目没有交换机。先在「表单」或「YAML」里登记设备，配置会按台账与连线派生。
+      </p>
+    )
+  }
+
+  if (names.length === 0) {
+    return (
+      <div className="space-y-1 p-4 font-mono text-xs">
+        <p className="text-amber-600">没有可生成配置的交换机，逐台原因：</p>
+        {derived.skipped.map((s) => (
+          <p key={s.hostname} className="text-muted-foreground">
+            {s.hostname}：{s.reason}
+          </p>
+        ))}
+        {derived.issues.map((i, k) => (
+          <p key={k} className={i.level === 'error' ? 'text-red-600' : 'text-amber-600'}>
+            {i.level === 'error' ? '错误' : '警告'}：{i.message}
+          </p>
+        ))}
+      </div>
+    )
+  }
 
   return (
-    <div className="flex h-full flex-col gap-2 p-4">
-      <p className="text-muted-foreground font-mono text-xs">
-        设备级标准配置：11 个平面全部输出（管理 / AAA / SSH / SNMPv3 / VLAN / 二层防护 / M-LAG / 端口 / 路由 /
-        VLAN-IF / 未使用端口），本机用不到的段整段删除。
-        与命令行 <span className="text-slate-700">rdesign switch &lt;intent.yaml&gt;</span> 走同一条生成路径；
-        最佳实践基线可编辑且显式值优先；IP、端口、口令等未提供时写
-        <span className="text-slate-700">{'{字段名}'}</span> 占位（如 <span className="text-slate-700">{'{mgmtIp}'}</span>），
-        文件末尾按「必备 / 骨架可选」两节列出。
+    <div className="flex h-full min-h-0 flex-col gap-2">
+      <p className="text-muted-foreground font-mono text-[11px]">
+        配置按项目台账与连线派生（<span className="text-slate-700">rdesign derive</span> 同一条路径），
+        11 个平面全部输出；缺参数写 <span className="text-slate-700">{'{字段名}'}</span> 占位，
+        文件末尾分「必备 / 骨架可选」两节。台账里没有的地址（loopback、互联地址、BGP 邻居）只能在这里填或改意图。
       </p>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-muted-foreground font-mono text-[11px]">
-          当前项目：{project.name}（{project.devices.length} 台设备）
-        </span>
-        <div className="ml-auto flex items-center gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="gap-1.5"
-            onClick={() => setYaml(switchIntentTemplate())}
-            title="恢复为模板（会覆盖当前输入）"
-          >
-            <RotateCcw className="h-3.5 w-3.5" /> 恢复模板
-          </Button>
-          <Button variant="outline" size="sm" className="gap-1.5" onClick={copy} disabled={!generated}>
-            {copied ? <Check className="h-3.5 w-3.5 text-green-600" /> : <Copy className="h-3.5 w-3.5" />}
-            {copied ? '已复制' : '复制'}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-1.5"
-            disabled={!generated}
-            onClick={() => generated && downloadFile(`${hostname}-默认配置.txt`, generated)}
-          >
-            <Download className="h-3.5 w-3.5" /> 下载
-          </Button>
-        </div>
-      </div>
+      <div
+        className={`grid min-h-0 flex-1 gap-2 ${
+          showIntent ? 'grid-cols-[200px_360px_minmax(0,1fr)]' : 'grid-cols-[200px_minmax(0,1fr)]'
+        }`}
+      >
+        <aside className="flex min-h-0 flex-col gap-1 overflow-auto">
+          <span className="text-muted-foreground font-mono text-[11px]">交换机（{names.length}）</span>
+          {derived.intents.map((item) => {
+            const d = project.devices.find((x) => x.name === item.hostname)
+            const on = item.hostname === currentName
+            return (
+              <button
+                key={item.hostname}
+                onClick={() => setActiveName(item.hostname)}
+                className={`rounded border px-2 py-1 text-left font-mono text-[11px] ${
+                  on
+                    ? 'border-sky-400 bg-sky-50 text-slate-900'
+                    : 'border-slate-200 text-slate-600 hover:border-slate-300'
+                }`}
+              >
+                <span className="block truncate">{item.hostname}</span>
+                <span className="text-muted-foreground block truncate text-[10px]">
+                  {d?.vendor ?? item.vendor} · {item.role}
+                  {overrides[item.hostname] !== undefined ? ' · 意图已改' : ''}
+                </span>
+              </button>
+            )
+          })}
+          {derived.skipped.length > 0 && (
+            <>
+              <span className="text-muted-foreground mt-2 font-mono text-[11px]">未生成（{derived.skipped.length}）</span>
+              {derived.skipped.map((s) => (
+                <div key={s.hostname} className="rounded border border-dashed border-slate-200 px-2 py-1 font-mono text-[10px]">
+                  <span className="block truncate text-slate-500">{s.hostname}</span>
+                  <span className="text-muted-foreground block">{s.reason}</span>
+                </div>
+              ))}
+            </>
+          )}
+        </aside>
 
-      {(errors.length > 0 || warnings.length > 0) && (
-        <div className="form-card form-card--config max-h-24 space-y-0.5 overflow-auto p-2 font-mono text-[11px]">
-          {errors.map((e, i) => (
-            <p key={`e${i}`} className="text-red-600">
-              错误：{e.message}
-            </p>
-          ))}
-          {warnings.map((w, i) => (
-            <p key={`w${i}`} className="text-amber-600">
-              警告：{w.message}
-            </p>
-          ))}
-        </div>
-      )}
+        {showIntent && (
+          <div className="flex min-h-0 flex-col gap-1">
+            <div className="flex items-center gap-1">
+              <span className="text-muted-foreground font-mono text-[11px]">意图（改了就覆盖派生值）</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="ml-auto h-6 gap-1 px-1.5 font-mono text-[10px]"
+                disabled={!edited}
+                onClick={() => currentName && setOverrides((prev) => {
+                  const next = { ...prev }
+                  delete next[currentName]
+                  return next
+                })}
+                title="清掉这台的改动，回到项目派生值"
+              >
+                <RotateCcw className="h-3 w-3" /> 恢复派生
+              </Button>
+            </div>
+            <Textarea
+              value={yaml}
+              onChange={(e) => setYaml(e.target.value)}
+              spellCheck={false}
+              // 意图里行较长（description 带对端设备与端口），自动折行会把一行拆成三行，
+              // 反而看不出层级；不折行 + 横向滚动，与 YAML 编辑器一致
+              wrap="off"
+              className="min-h-0 flex-1 resize-none overflow-auto font-mono text-[11px] leading-relaxed"
+            />
+          </div>
+        )}
 
-      <div className="grid min-h-0 flex-1 grid-cols-2 gap-2">
-        <div className="flex min-h-0 flex-col gap-1">
-          <span className="text-muted-foreground font-mono text-[11px]">意图（YAML）</span>
-          <Textarea
-            value={yaml}
-            onChange={(e) => setYaml(e.target.value)}
-            spellCheck={false}
-            className="min-h-0 flex-1 resize-none font-mono text-[11px] leading-relaxed"
-          />
-        </div>
-        <div className="flex min-h-0 flex-col gap-1">
-          <span className="text-muted-foreground font-mono text-[11px]">
-            {generated
-              ? `生成结果${missing.length > 0 ? ` · 必备待补 ${missing.length} 项（见文末清单）` : ' · 无必备待补项'}`
-              : '生成结果（意图有错误时不生成）'}
-          </span>
-          <ConfigSections text={generated ?? ''} emptyHint="# 先修正左侧意图文件的错误" nav="top" />
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// 配置脚本视图：链路配置按设备分 Tab；设备级默认配置按意图文件生成
-export default function ConfigView({ project }: { project: Project }) {
-  const switches = project.devices.filter((d) => d.type === 'switch')
-  const [mode, setMode] = useState<'link' | 'default' | 'batch'>('link')
-  const [active, setActive] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
-
-  const current = switches.find((s) => s.id === active) ?? switches[0]
-
-  const generated = useMemo(() => {
-    if (!current) return null
-    return renderDevice(project, current)
-  }, [project, current])
-
-  const copy = async () => {
-    if (!generated) return
-    await navigator.clipboard.writeText(generated.text)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
-  }
-
-  const downloadAll = () => {
-    const parts = switches.map((s) => renderDevice(project, s).text)
-    downloadFile(`${project.name}-交换机配置汇总.txt`, parts.join('\n\n\n'))
-  }
-
-  const profileLabel = current ? getProfile(vendorIdOf(current))?.label : undefined
-
-  return (
-    <div className="flex h-full flex-col p-4">
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Tabs value={mode} onValueChange={(v) => setMode(v as 'link' | 'default' | 'batch')}>
-          <TabsList>
-            <TabsTrigger value="link" className="font-mono text-xs">
-              链路配置
-            </TabsTrigger>
-            <TabsTrigger value="default" className="font-mono text-xs">
-              设备级默认配置
-            </TabsTrigger>
-            <TabsTrigger value="batch" className="font-mono text-xs">
-              批量规划生成
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
-        {mode === 'link' && (
-          <>
-            <Tabs value={current?.id} onValueChange={setActive}>
-              <TabsList>
-                {switches.map((s) => (
-                  <TabsTrigger key={s.id} value={s.id} className="font-mono text-xs">
-                    {s.name}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
-            <div className="ml-auto flex items-center gap-2">
-              <Button variant="outline" size="sm" className="gap-1.5" onClick={copy}>
+        <section className="flex min-h-0 flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-muted-foreground font-mono text-[11px]">
+              {device?.name ?? currentName}
+              {generated ? ` · 必备待补 ${missing.length} 项（见文末清单）` : ' · 意图有错误，未生成'}
+            </span>
+            <div className="ml-auto flex items-center gap-1.5">
+              <Button
+                variant={showIntent ? 'default' : 'outline'}
+                size="sm"
+                className="gap-1.5"
+                onClick={() => setShowIntent((v) => !v)}
+                title="临时改这一台的意图，不改项目数据"
+              >
+                <Pencil className="h-3.5 w-3.5" /> 编辑意图
+              </Button>
+              <Button variant="outline" size="sm" className="gap-1.5" onClick={copy} disabled={!generated}>
                 {copied ? <Check className="h-3.5 w-3.5 text-green-600" /> : <Copy className="h-3.5 w-3.5" />}
                 {copied ? '已复制' : '复制'}
               </Button>
@@ -264,7 +251,7 @@ export default function ConfigView({ project }: { project: Project }) {
                 variant="outline"
                 size="sm"
                 className="gap-1.5"
-                onClick={() => current && generated && downloadFile(`${current.name}.txt`, generated.text)}
+                onClick={() => generated && downloadFile(`${currentName ?? 'switch'}-配置.txt`, generated)}
               >
                 <Download className="h-3.5 w-3.5" /> 下载本台
               </Button>
@@ -272,28 +259,26 @@ export default function ConfigView({ project }: { project: Project }) {
                 <Download className="h-3.5 w-3.5" /> 下载全部
               </Button>
             </div>
-          </>
-        )}
-      </div>
+          </div>
 
-      {mode === 'batch' ? (
-        <div className="-m-4 min-h-0 flex-1">
-          <SwitchBatchPanel projectName={project.name} />
-        </div>
-      ) : mode === 'default' ? (
-        <div className="-m-4 min-h-0 flex-1">
-          <SwitchDefaultsPanel project={project} />
-        </div>
-      ) : (
-        <>
-          <p className="text-muted-foreground mb-2 font-mono text-xs">
-            {profileLabel
-              ? `模板：${profileLabel} · 生成内容含「待补充」项（掩码、Eth-Trunk、路由等），刷入前请人工核对`
-              : '当前设备没有链路/端口配置模板，下方说明该厂商已支持的能力层级'}
-          </p>
-          <ConfigSections text={generated?.text ?? ''} />
-        </>
-      )}
+          {(errors.length > 0 || warnings.length > 0) && (
+            <div className="form-card form-card--config max-h-24 space-y-0.5 overflow-auto p-2 font-mono text-[11px]">
+              {errors.map((e, i) => (
+                <p key={`e${i}`} className="text-red-600">
+                  错误：{e.message}
+                </p>
+              ))}
+              {warnings.map((w, i) => (
+                <p key={`w${i}`} className="text-amber-600">
+                  警告：{w.message}
+                </p>
+              ))}
+            </div>
+          )}
+
+          <ConfigSections text={generated ?? ''} emptyHint="# 先修正意图里的错误" nav="top" />
+        </section>
+      </div>
     </div>
   )
 }
