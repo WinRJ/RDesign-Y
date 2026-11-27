@@ -319,7 +319,7 @@ export default function Home() {
         </div>
       </header>
 
-      {/* 创建项目：入口在左侧菜单底部，这里只留确认框 */}
+      {/* 创建项目：入口在左侧列表顶部，这里只留确认框 */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
@@ -381,6 +381,16 @@ export default function Home() {
             在窄窗口下按百分比会被压到只露出「配…」，看不出层级 */}
         <Panel defaultSize="12" minSize="150px" maxSize="22">
           <aside className="border-border bg-panel flex h-full flex-col border-r p-2">
+            {/* 创建项目放在列表**顶部**、滚动区之外：放在底部时项目一多就要滚到最下面
+                才看得见，等于多了一步「先找入口」。放外面而不是放列表第一项里，
+                是为了滚动长列表时它始终停在原位 */}
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="mb-1 flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-dashed border-slate-300 px-2 py-1.5 font-mono text-xs text-slate-600 hover:border-primary hover:text-primary"
+            >
+              <Plus className="h-3.5 w-3.5" /> 创建项目
+            </button>
             {/* 项目列表：每个项目是一个一级项，展开后露出该项目的四个视图。
                 多项目时这一列就是项目清单，不再靠顶栏下拉框选 */}
             <div className="min-h-0 flex-1 overflow-auto">
@@ -456,15 +466,6 @@ export default function Home() {
                 )
               })}
             </div>
-
-            {/* 创建项目放在列表底部，和项目清单同属一块，不再占顶栏 */}
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              className="mt-2 flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-dashed border-slate-300 px-2 py-1.5 font-mono text-xs text-slate-600 hover:border-primary hover:text-primary"
-            >
-              <Plus className="h-3.5 w-3.5" /> 创建项目
-            </button>
           </aside>
         </Panel>
 
