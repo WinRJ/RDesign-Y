@@ -15,7 +15,7 @@ import { useProject } from '@/hooks/useProject'
 import {
   projectToYaml, parseProject, uid,
   renderImportTemplateXlsx, importWorkbook, mergeWorkbookIntoProject,
-  renderLldXlsx, deriveIntents,
+  renderLldXlsx, deriveIntents, renderPortUsageXlsx,
 } from '@rdesign/core'
 import { downloadFile, downloadXlsx } from '@/lib/export'
 import { afterDeleteProject, toggleExpanded, withExpanded } from '@/lib/projectTree'
@@ -161,6 +161,17 @@ export default function Home() {
     await downloadXlsx(`${project.name}-LLD.xlsx`, await renderLldXlsx(project, intents))
   }
 
+  // 端口使用与余量：与 LLD 分开导出（交付时不同时机），派生失败同样退回无意图版本
+  const onExportPorts = async () => {
+    let intents: ReturnType<typeof deriveIntents>['intents'] = []
+    try {
+      intents = deriveIntents(project).intents
+    } catch {
+      intents = []
+    }
+    await downloadXlsx(`${project.name}-端口表.xlsx`, await renderPortUsageXlsx(project, intents))
+  }
+
   const handleCreate = () => {
     const name = newProjectName.trim()
     if (!name) return
@@ -288,6 +299,9 @@ export default function Home() {
           </Button>
           <Button variant="ghost" size="sm" title="导出 LLD（含上架图、接线表、设备信息）" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={onExportLld}>
             <Download className="h-3.5 w-3.5" /> LLD
+          </Button>
+          <Button variant="ghost" size="sm" title="导出端口使用与余量表（每台交换机的已用/未用端口）" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={onExportPorts}>
+            <Download className="h-3.5 w-3.5" /> 端口
           </Button>
           <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={() => fileRef.current?.click()}>
             <Upload className="h-3.5 w-3.5" /> YAML

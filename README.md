@@ -66,6 +66,7 @@ npm run cli -- validate examples/sample.yaml
 npm run cli -- topo     examples/sample.yaml -o topo.svg
 npm run cli -- rack     examples/sample.yaml -o 上架图.xlsx
 npm run cli -- links    examples/sample.yaml -o 连线表.xlsx
+npm run cli -- ports    examples/sample.yaml -o 端口表.xlsx
 # 交付用规划文档（LLD）：10 张表（含辅材汇总）+ 条目数自检，同时写出 manifest 清单
 npm run cli -- lld      examples/sample.yaml --intents ./intents -o LLD.xlsx
 # Word 版（甲方评审用）：八张数据表 + 说明，宽表自动 A3 横向，上架图仍看 xlsx

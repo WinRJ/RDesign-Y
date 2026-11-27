@@ -2,7 +2,7 @@
 // RDesign CLI —— core 的命令行薄壳：读 YAML → 跑校验 → 调渲染器写文件
 //
 // 用法：
-//   rdesign <validate|topo|rack|links|config|export-yaml> <project.yaml> [-o 输出] [--device 设备名]
+//   rdesign <validate|topo|ports|rack|links|config|export-yaml> <project.yaml> [-o 输出] [--device 设备名]
 //   rdesign switch <intent.yaml> [-o 输出.txt]            生成交换机默认标准配置
 //   rdesign switch-batch <意图目录> [-o 输出目录]          批量生成并汇总待补充清单
 //   rdesign switch-init [-o intent.yaml]                 生成单台意图文件模板
@@ -45,6 +45,7 @@ import {
   switchIntentTemplate,
   intentToYaml,
   deriveIntents,
+  renderPortUsageXlsx,
   renderDeriveReport,
   withBestPracticeDefaults,
   generateSwitchDefaults,
@@ -147,6 +148,7 @@ const USAGE = `RDesign CLI — 云平台交付规划工具
 用法：
   rdesign validate  <project.yaml>                    校验规划文件（error 退出码 1）
   rdesign topo      <project.yaml> [-o 拓扑图.svg]
+  rdesign ports     <project.yaml> [-o 端口表.xlsx]
   rdesign rack      <project.yaml> [-o 上架图.xlsx] [--svg 同时导出每机柜 SVG]
   rdesign links     <project.yaml> [-o 连线表.xlsx] [--format xlsx|csv|md]
                                                    两张接线表 + 辅材汇总（xlsx 三张工作表）
@@ -291,6 +293,14 @@ async function main() {
       // 静态 SVG：布局与连线偏移和 Web 画布同源（core/layout.ts + computeEdgeOffsets）
       const svg = renderTopologySvg(project)
       writeOut(svg, opt('-o'), `${safe(project.name)}-拓扑图.svg`)
+      break
+    }
+    case 'ports': {
+      // 端口使用与余量：上线前核对「还有几个空口」，与 LLD 交付分开（见 renderers/port-usage.ts）
+      const out = opt('-o') ?? `${safe(project.name)}-端口表.xlsx`
+      const intents = deriveIntents(project).intents
+      writeFileSync(resolveUserPath(out), Buffer.from(await renderPortUsageXlsx(project, intents)))
+      console.log(`已写出：${out}`)
       break
     }
     case 'rack': {

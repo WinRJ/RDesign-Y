@@ -1317,7 +1317,14 @@ rdesign switch-plan-init [-o plan.yaml]         # 生成地址池 + 设备组规
 rdesign switch-plan <plan.yaml> [-o 输出目录]    # 按数量展开并生成配置
 rdesign lld <project.yaml> [--intents 意图目录] [-o LLD.xlsx]   # 交付用规划文档（§6.9）
 rdesign envcheck <采集.json> [--project 项目.yaml] [-o 报告.md]     # v2 环境基线检查（§6.11）
+rdesign ports <project.yaml> [-o 端口表.xlsx]   # 端口使用与余量（每台交换机的已用/未用口）
 ```
+
+**端口表为什么不并进 LLD**：LLD 的接线表按甲方模板定死为「服务器接线 / 交换机接线」两张，
+端口余量是上线前自检用的，交付时机也不同，塞进去会改交付结构。判定口径：
+已用 = 真实链路占用的口 + 意图里的逻辑占用（M-LAG / 聚合 / 三层互联）；
+未用 = 面板 − 已用；面板查不到（型号未收录）时**不编端口名**，只给一行「未核对」。
+Web 顶栏「端口」按钮导的是同一个渲染器（`renderers/port-usage.ts`）。
 
 ---
 

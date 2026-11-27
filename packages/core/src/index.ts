@@ -35,6 +35,7 @@ export * from './uplink'
 export { renderTopologySvg, computeEdgeOffsets } from './renderers/topology'
 export { renderRackSvg, renderRackXlsx, fillRackSheet } from './renderers/rack'
 export { renderLinksCsv, renderLinksMarkdown, renderLinksXlsx } from './renderers/links'
+export { buildPortUsage, renderPortUsageXlsx, PORT_USAGE_COLUMNS } from './renderers/port-usage'
 export {
   buildLldTables,
   buildWiringTables,
