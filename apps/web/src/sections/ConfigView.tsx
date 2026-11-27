@@ -51,7 +51,8 @@ export default function ConfigView({ project }: { project: Project }) {
           <SwitchBatchPanel projectName={project.name} />
         </div>
       ) : (
-        <div className="-mt-1 min-h-0 flex-1">
+        // 内容层可滚动：窗口矮时面板按 min-height 撑开，整块能滚，而不是把配置正文压成一条缝
+        <div className="-mt-1 min-h-0 flex-1 overflow-auto">
           <DeviceConfigPanel project={project} />
         </div>
       )}
@@ -67,6 +68,7 @@ function DeviceConfigPanel({ project }: { project: Project }) {
   const [overrides, setOverrides] = useState<Record<string, string>>({})
   const [showIntent, setShowIntent] = useState(false)
   const [softWrap, setSoftWrap] = useState(false)
+  const [showWarn, setShowWarn] = useState(false)
   const [copied, setCopied] = useState(false)
 
   const names = derived.intents.map((i) => i.hostname)
@@ -149,11 +151,16 @@ function DeviceConfigPanel({ project }: { project: Project }) {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2">
-      <p className="text-muted-foreground font-mono text-[11px]">
-        配置按项目台账与连线派生（<span className="text-slate-700">rdesign derive</span> 同一条路径），
-        11 个平面全部输出；缺参数写 <span className="text-slate-700">{'{字段名}'}</span> 占位，
-        文件末尾分「必备 / 骨架可选」两节。台账里没有的地址（loopback、互联地址、BGP 邻居）只能在这里填或改意图。
+    // min-h：配置正文是这页的主体，窗口再矮也要留出能读几行的空间；
+    // 不加的话 flex 会把它压到 20 多像素甚至挤出视口，表现就是“配置没显示”
+    <div className="flex h-full min-h-[340px] flex-col gap-2">
+      {/* 说明压成一行：矮窗口下这段话要吃掉两行，而配置正文才是这页的主体 */}
+      <p
+        className="config-hint text-muted-foreground line-clamp-1 font-mono text-[11px]"
+        title="配置按项目台账与连线派生（与 rdesign derive 同一条路径），11 个平面全部输出；缺参数写 {字段名} 占位，文件末尾分「必备 / 骨架可选」两节。台账里没有的地址（loopback、互联地址、BGP 邻居）只能在这里填或改意图。"
+      >
+        按台账与连线派生（<span className="text-slate-700">rdesign derive</span> 同一条路径）·
+        11 个平面全出 · 缺参数写 <span className="text-slate-700">{'{字段名}'}</span> 占位
       </p>
 
       <div
@@ -232,9 +239,10 @@ function DeviceConfigPanel({ project }: { project: Project }) {
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-muted-foreground font-mono text-[11px]">
               {device?.name ?? currentName}
-              {generated ? ` · 必备待补 ${missing.length} 项（见文末清单）` : ' · 意图有错误，未生成'}
+              {generated ? ` · 必备待补 ${missing.length} 项` : ' · 意图有错误，未生成'}
             </span>
-            <div className="ml-auto flex items-center gap-1.5">
+            {/* 窄主区（左栏展开 + 设备名占位）下 5 个按钮会溢出被裁，允许换行而不是隐藏 */}
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
               <Button
                 variant={showIntent ? 'default' : 'outline'}
                 size="sm"
@@ -278,11 +286,23 @@ function DeviceConfigPanel({ project }: { project: Project }) {
                   错误：{e.message}
                 </p>
               ))}
-              {warnings.map((w, i) => (
-                <p key={`w${i}`} className="text-amber-600">
-                  警告：{w.message}
-                </p>
-              ))}
+              {/* 警告默认折叠：命名规范这类提示不影响生成，却要占掉两行高度，
+                  矮窗口下正是它把配置正文挤没的 */}
+              {warnings.length > 0 && !showWarn && (
+                <button
+                  type="button"
+                  className="text-amber-600 underline-offset-2 hover:underline"
+                  onClick={() => setShowWarn(true)}
+                >
+                  {warnings.length} 条警告（不影响生成，点击展开）
+                </button>
+              )}
+              {showWarn &&
+                warnings.map((w, i) => (
+                  <p key={`w${i}`} className="text-amber-600">
+                    警告：{w.message}
+                  </p>
+                ))}
             </div>
           )}
 

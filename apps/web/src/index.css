@@ -167,3 +167,22 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* 矮窗口（笔记本半屏、外接竖屏）下，配置页的平面目录从三行折行压成单行横向滚动：
+   14 个 chip 折三行要吃掉 60px，而配置正文才是这页的主体。目录仍全部可达，只是改为滑动。 */
+@media (max-height: 640px) {
+  [data-outline='chips'] {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    max-height: none;
+  }
+}
+
+/* 矮窗口下页面说明直接不显示：它只是口径提示，而配置正文才是主体。
+   正常窗口照常显示（这段说明本来就是给第一次用的人看的）。 */
+@media (max-height: 640px) {
+  .config-hint {
+    display: none;
+  }
+}

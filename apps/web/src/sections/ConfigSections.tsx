@@ -42,7 +42,9 @@ const itemClass = (on: boolean, present: boolean) =>
 const groupLabelClass = 'text-muted-foreground px-1 pt-1.5 pb-0.5 font-mono text-[10px] tracking-wide'
 
 const chipClass = (on: boolean, present: boolean) =>
-  `rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+  // shrink-0 + nowrap：矮窗口下 chips 容器改成 nowrap 横向滚动，
+  // 不给这两条 chip 会被压窄成竖排单字（“管理平面”竖着摞四行）
+  `shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 font-mono text-[10px] ${
     on
       ? 'border-slate-700 bg-slate-700 text-white'
       : present
@@ -181,7 +183,9 @@ export default function ConfigSections({
     <div
       ref={scrollRef}
       onScroll={onScroll}
-      className="form-card form-card--config relative min-h-0 flex-1 overflow-auto p-3"
+      // 保底高度：窗口矮时 flex 会把这个容器一路压到二十几像素，配置看着就是「没显示」；
+      // 压到 220px 以下就不再压，改由外层滚动——正文是这页的主体，不能为其它区块让路
+      className="form-card form-card--config relative min-h-[220px] flex-1 overflow-auto p-3"
     >
       {blocks.map((t, i) => (
         <pre
@@ -229,7 +233,9 @@ export default function ConfigSections({
           <span className="mx-0.5 h-3 w-px shrink-0 bg-[rgb(203_221_247)]" aria-hidden />
           {others.map(chip)}
         </div>
-        {header}
+        {/* 没选中具体平面时不显示行数/复制条：外层工具条已经有设备名、待补项与复制下载，
+            两个都显示只是重复占用纵向空间 */}
+        {current ? header : null}
         {body}
       </div>
     )
