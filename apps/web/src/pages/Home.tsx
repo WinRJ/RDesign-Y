@@ -15,7 +15,7 @@ import { useProject } from '@/hooks/useProject'
 import {
   projectToYaml, parseProject, uid,
   renderImportTemplateXlsx, importWorkbook, mergeWorkbookIntoProject,
-  renderLldXlsx, deriveIntents, renderPortUsageXlsx,
+  renderLldXlsx, deriveIntents,
 } from '@rdesign/core'
 import { downloadFile, downloadXlsx } from '@/lib/export'
 import { afterDeleteProject, toggleExpanded, withExpanded } from '@/lib/projectTree'
@@ -161,16 +161,8 @@ export default function Home() {
     await downloadXlsx(`${project.name}-LLD.xlsx`, await renderLldXlsx(project, intents))
   }
 
-  // 端口使用与余量：与 LLD 分开导出（交付时不同时机），派生失败同样退回无意图版本
-  const onExportPorts = async () => {
-    let intents: ReturnType<typeof deriveIntents>['intents'] = []
-    try {
-      intents = deriveIntents(project).intents
-    } catch {
-      intents = []
-    }
-    await downloadXlsx(`${project.name}-端口表.xlsx`, await renderPortUsageXlsx(project, intents))
-  }
+  // 端口使用与余量：只在 CLI（rdesign ports）里提供，页面不再放入口。
+  // 页面顶栏已经挤了八个动作，这个报表是上线前自检用的、交付时机也不同，占一个位子不值。
 
   const handleCreate = () => {
     const name = newProjectName.trim()
@@ -291,17 +283,14 @@ export default function Home() {
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <input ref={fileRef} type="file" accept=".yaml,.yml,.txt" className="hidden" onChange={onImport} />
           <input ref={excelRef} type="file" accept=".xlsx" className="hidden" onChange={onImportExcel} />
-          <Button variant="ghost" size="sm" title="下载 Excel 导入模板（服务器 / 网络设备 / 交换机连线 / 带外连线）" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={async () => downloadXlsx('RDesign-导入模板.xlsx', await renderImportTemplateXlsx())}>
-            <Download className="h-3.5 w-3.5" /> 模板
+          <Button variant="ghost" size="sm" title="下载 Excel 导入模板（服务器信息 / 网络设备信息 / 交换机连线 / 带外连线），填好后点右侧「上传模板」导回" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={async () => downloadXlsx('RDesign-导入模板.xlsx', await renderImportTemplateXlsx())}>
+            <Download className="h-3.5 w-3.5" /> 下载模板
           </Button>
-          <Button variant="ghost" size="sm" title="按模板导入 Excel，生成上架图与连线表" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={() => excelRef.current?.click()}>
-            <Upload className="h-3.5 w-3.5" /> Excel
+          <Button variant="ghost" size="sm" title="上传填好的模板，按四张表生成上架图与连线表（只合并设备与连线，机房与机柜要自己建）" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={() => excelRef.current?.click()}>
+            <Upload className="h-3.5 w-3.5" /> 上传模板
           </Button>
           <Button variant="ghost" size="sm" title="导出 LLD（含上架图、接线表、设备信息）" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={onExportLld}>
             <Download className="h-3.5 w-3.5" /> LLD
-          </Button>
-          <Button variant="ghost" size="sm" title="导出端口使用与余量表（每台交换机的已用/未用端口）" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={onExportPorts}>
-            <Download className="h-3.5 w-3.5" /> 端口
           </Button>
           <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2 font-mono text-xs text-white hover:bg-white/10 hover:text-white" onClick={() => fileRef.current?.click()}>
             <Upload className="h-3.5 w-3.5" /> YAML
