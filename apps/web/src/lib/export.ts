@@ -4,11 +4,17 @@
 // xlsx（core 返回 Uint8Array，这里只负责触发下载）。
 // 下载用 Blob + 临时 <a>：不依赖服务器，离线可用；URL 用完必须 revoke，否则内存不释放。
 
+// 换行归一放在 `text.ts`：它是纯函数，测试要能直接 import，而本文件带着 DOM API
+import { toCrlf } from './text'
+
+export { toCrlf }
+
 export function downloadFile(filename: string, content: string | Blob | Uint8Array, mime = 'text/plain'): void {
+  const body = typeof content === 'string' ? toCrlf(content) : content
   const blob =
     content instanceof Blob
       ? content
-      : new Blob([content as BlobPart], { type: typeof content === 'string' ? `${mime};charset=utf-8` : 'application/octet-stream' })
+      : new Blob([body as BlobPart], { type: typeof content === 'string' ? `${mime};charset=utf-8` : 'application/octet-stream' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url

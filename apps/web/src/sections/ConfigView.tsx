@@ -22,11 +22,11 @@ import {
 } from '@rdesign/core'
 import SwitchBatchPanel from './SwitchBatchPanel'
 import ConfigSections from './ConfigSections'
-import { downloadFile } from '@/lib/export'
+import { downloadFile, toCrlf } from '@/lib/export'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { Check, Copy, Download, Pencil, RotateCcw } from 'lucide-react'
+import { Check, Copy, Download, Pencil, RotateCcw, WrapText } from 'lucide-react'
 
 export default function ConfigView({ project }: { project: Project }) {
   const [mode, setMode] = useState<'device' | 'batch'>('device')
@@ -66,6 +66,7 @@ function DeviceConfigPanel({ project }: { project: Project }) {
   /** 意图覆盖：hostname → YAML。只存内存，清掉即回到派生值 */
   const [overrides, setOverrides] = useState<Record<string, string>>({})
   const [showIntent, setShowIntent] = useState(false)
+  const [softWrap, setSoftWrap] = useState(false)
   const [copied, setCopied] = useState(false)
 
   const names = derived.intents.map((i) => i.hostname)
@@ -96,7 +97,7 @@ function DeviceConfigPanel({ project }: { project: Project }) {
 
   const copy = async () => {
     if (!generated) return
-    await navigator.clipboard.writeText(generated)
+    await navigator.clipboard.writeText(toCrlf(generated))
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
   }
@@ -243,6 +244,15 @@ function DeviceConfigPanel({ project }: { project: Project }) {
               >
                 <Pencil className="h-3.5 w-3.5" /> 编辑意图
               </Button>
+              <Button
+                variant={softWrap ? 'default' : 'outline'}
+                size="sm"
+                className="gap-1.5"
+                onClick={() => setSoftWrap((v) => !v)}
+                title="长行自动折行。默认关：配置靠空格缩进，折行会让收尾的 quit 看着像属于别的块"
+              >
+                <WrapText className="h-3.5 w-3.5" /> 折行
+              </Button>
               <Button variant="outline" size="sm" className="gap-1.5" onClick={copy} disabled={!generated}>
                 {copied ? <Check className="h-3.5 w-3.5 text-green-600" /> : <Copy className="h-3.5 w-3.5" />}
                 {copied ? '已复制' : '复制'}
@@ -276,7 +286,7 @@ function DeviceConfigPanel({ project }: { project: Project }) {
             </div>
           )}
 
-          <ConfigSections text={generated ?? ''} emptyHint="# 先修正意图里的错误" nav="top" />
+          <ConfigSections text={generated ?? ''} emptyHint="# 先修正意图里的错误" nav="top" softWrap={softWrap} />
         </section>
       </div>
     </div>

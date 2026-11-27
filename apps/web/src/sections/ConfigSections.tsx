@@ -26,6 +26,7 @@ import {
   type ConfigSection,
 } from '@rdesign/core'
 import { Button } from '@/components/ui/button'
+import { toCrlf } from '@/lib/export'
 
 /** 「整份配置」不是段，用 null 表示根节点，与平面 key 不冲突 */
 
@@ -61,10 +62,13 @@ export default function ConfigSections({
   text,
   emptyHint,
   nav = 'side',
+  softWrap = false,
 }: {
   text: string
   emptyHint?: string
   nav?: 'side' | 'top'
+  /** 长行是否自动折行。默认关：配置用空格缩进，折行会让 `quit` 看着像属于别的块 */
+  softWrap?: boolean
 }) {
   const sections = useMemo(() => splitConfigSections(text), [text])
   const outline = useMemo(() => buildConfigOutline(sections), [sections])
@@ -142,7 +146,7 @@ export default function ConfigSections({
 
   const copy = async () => {
     const payload = currentSection ? currentSection.text : text
-    await navigator.clipboard.writeText(payload)
+    await navigator.clipboard.writeText(toCrlf(payload))
     setCopied(currentSection ? 'one' : 'all')
     setTimeout(() => setCopied(null), 1500)
   }
@@ -184,7 +188,9 @@ export default function ConfigSections({
           key={i}
           data-idx={i}
           data-key={keyOfSection(sections[i])}
-          className="m-0 font-mono text-[11px] leading-relaxed text-slate-700"
+          className={`m-0 font-mono text-[11px] leading-relaxed text-slate-700 ${
+            softWrap ? 'whitespace-pre-wrap break-words' : ''
+          }`}
         >
           {t}
         </pre>
