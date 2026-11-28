@@ -17,13 +17,13 @@ racks:
     name: R01
     units: 42
     az: az-1
-    datacenter: 中卫 A 楼
+    datacenter: DC-A
     room: A-201
   - id: R02
     name: R02
     units: 42
     az: az-2
-    datacenter: 中卫 A 楼
+    datacenter: DC-A
     room: A-202
 devices:
   - id: sw-core-01

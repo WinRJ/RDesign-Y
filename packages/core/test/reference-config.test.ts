@@ -11,9 +11,9 @@ import {
 } from '../src/switch/reference-config'
 import { section, summary, test } from './harness'
 
-/** 联试环境甲 ISW-Service1 的结构（节选自真实配置） */
+/** 联试环境甲 ISW-SVC-01 的结构（节选自真实配置） */
 const ISW_SERVICE = `#
-sysname ISW-Service1
+sysname ISW-SVC-01
 #
 vlan batch 99 100 905 909 4063
 #
@@ -52,7 +52,7 @@ section('解析')
 
 test('sysname / vlan batch / Vlanif / ospf / bgp 都能取出', () => {
   const p = parseVrpConfig(ISW_SERVICE)
-  assert.strictEqual(p.sysname, 'ISW-Service1')
+  assert.strictEqual(p.sysname, 'ISW-SVC-01')
   assert.deepStrictEqual(p.vlanIds, [99, 100, 905, 909, 4063])
   assert.strictEqual(p.vlanifs.length, 1)
   assert.strictEqual(p.vlanifs[0].vlan, 4063)
@@ -108,7 +108,7 @@ section('角色推断')
 
 test('能从 sysname 取角色，取不到就返回 undefined', () => {
   assert.strictEqual(roleFromSysname('dc-ASW-1.1'), 'ASW')
-  assert.strictEqual(roleFromSysname('ISW-MGMT-1-M01-42U'), 'ISW')
+  assert.strictEqual(roleFromSysname('ISW-MGMT-01'), 'ISW')
   assert.strictEqual(roleFromSysname('dc-PSW-1.1'), 'PSW')
   assert.strictEqual(roleFromSysname('OGSW-1-O01-33U'), 'OGSW')
   assert.strictEqual(roleFromSysname('随便一个名字'), undefined)
@@ -176,20 +176,20 @@ section('报告')
 
 test('报告含表头、设备名与不一致标记', () => {
   const rows = [
-    { source: 'ISW-Service1.txt', sysname: 'ISW-Service1', role: 'ISW', audit: auditVlans(parseVrpConfig(ISW_SERVICE), { structure: 'triple-separated', role: 'ISW', plane: 'biz-outer' }) },
+    { source: 'ISW-SVC-01.txt', sysname: 'ISW-SVC-01', role: 'ISW', audit: auditVlans(parseVrpConfig(ISW_SERVICE), { structure: 'triple-separated', role: 'ISW', plane: 'biz-outer' }) },
     { source: 'ASW-bad.txt', sysname: 'ASW-bad', role: 'ASW', audit: auditVlans(parseVrpConfig('vlan batch 89 91 92 951'), { structure: 'triple-separated', role: 'ASW', plane: 'mgmt' }) },
   ]
   const text = renderVlanAudit(rows, { structure: 'triple-separated', role: 'ISW', plane: 'biz-outer' })
   assert.ok(text.includes('| 配置 | 设备 | 角色 | 应终结 | 实际 |'))
   assert.ok(text.includes('角色按设备名逐份推断'))
-  assert.ok(text.includes('ISW-Service1'))
+  assert.ok(text.includes('ISW-SVC-01'))
   assert.ok(text.includes('⚠'))
   assert.ok(text.includes('结论：2 处不一致'))
 })
 
 test('全部一致时结论写明一致', () => {
   const audit = auditVlans(parseVrpConfig(ISW_SERVICE), { structure: 'triple-separated', role: 'ISW', plane: 'biz-outer' })
-  const text = renderVlanAudit([{ source: 'a.txt', sysname: 'ISW-Service1', role: 'ISW', audit }], {
+  const text = renderVlanAudit([{ source: 'a.txt', sysname: 'ISW-SVC-01', role: 'ISW', audit }], {
     structure: 'triple-separated',
     role: 'ISW',
     plane: 'biz-outer',
@@ -199,10 +199,10 @@ test('全部一致时结论写明一致', () => {
 
 section('零交集 = 规则可能没覆盖该平面')
 
-// 实证：ISW-MGMT-1/2 实配只有 4001（管理）/4063（OSPF 互联），一个业务 VLAN 都没有。
+// 实证：ISW-MGMT-01/02 实配只有 4001（管理）/4063（OSPF 互联），一个业务 VLAN 都没有。
 // 若按“缺失 99/100/905/909”报，会让人去补一堆本不该存在于管理平面的 VLAN。
 const ISW_MGMT = `#
-sysname ISW-MGMT-1-M01-42U
+sysname ISW-MGMT-01
 #
 vlan batch 4001 4063
 #
@@ -236,13 +236,13 @@ test('该角色本就不终结目录内 VLAN 时不算 noOverlap', () => {
 
 test('报告把零交集设备单列，且不计入不一致数', () => {
   const rows = [
-    { source: 'ISW-Service1.txt', sysname: 'ISW-Service1', role: 'ISW' as const, audit: auditVlans(parseVrpConfig(ISW_SERVICE), { structure: 'triple-separated', role: 'ISW', plane: 'biz-outer' }) },
-    { source: 'ISW-MGMT-1.txt', sysname: 'ISW-MGMT-1-M01-42U', role: 'ISW' as const, audit: auditVlans(parseVrpConfig(ISW_MGMT), { structure: 'triple-separated', role: 'ISW', plane: 'biz-outer' }) },
+    { source: 'ISW-SVC-01.txt', sysname: 'ISW-SVC-01', role: 'ISW' as const, audit: auditVlans(parseVrpConfig(ISW_SERVICE), { structure: 'triple-separated', role: 'ISW', plane: 'biz-outer' }) },
+    { source: 'ISW-MGMT-01.txt', sysname: 'ISW-MGMT-01', role: 'ISW' as const, audit: auditVlans(parseVrpConfig(ISW_MGMT), { structure: 'triple-separated', role: 'ISW', plane: 'biz-outer' }) },
   ]
   const text = renderVlanAudit(rows, { structure: 'triple-separated', role: 'ISW', plane: 'biz-outer' })
   assert.ok(text.includes('需人工判定：该设备一个目录内 VLAN 都没终结'))
-  assert.ok(text.includes('ISW-MGMT-1-M01-42U'))
-  // ISW-Service1 与规则一致，零交集设备不进主表 → 结论应为“一致”，不是“4 处缺失”
+  assert.ok(text.includes('ISW-MGMT-01'))
+  // ISW-SVC-01 与规则一致，零交集设备不进主表 → 结论应为“一致”，不是“4 处缺失”
   assert.ok(text.includes('全部配置与最佳实践归属规则一致'), '零交集设备不该把结论拉成不一致')
   assert.ok(!/结论：\d+ 处不一致/.test(text))
 })
