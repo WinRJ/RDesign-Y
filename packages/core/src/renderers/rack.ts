@@ -121,7 +121,8 @@ export function fillRackSheet(ws: ExcelJS.Worksheet, project: Project): void {
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: hexToArgb(TYPE_COLORS[d.type] ?? TYPE_COLORS.other, '1A') } }
       for (let r = topRow; r <= bottomRow; r++) ws.getCell(r, cCol).border = thinBorder()
     }
-    // 图例行
+    // 图例行：按每柜 6 列步进而非机柜的 2 列网格——设备类型共 6 种，
+    // 各柜图例块因此互不重叠；图例是独立行，不需要与机柜列对齐。
     const legendRowIdx = maxUnits + 3
     const types = [...new Set(devs.map((x) => x.type))]
     types.forEach((t, i) => {

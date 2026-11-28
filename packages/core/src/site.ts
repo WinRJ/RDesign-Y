@@ -256,10 +256,6 @@ export function roomOf(project: Project, rack: Rack | undefined): string | undef
 }
 
 /**
- * 写机房房间号（空字符串即清掉）。目录里没有这个机房时顺手登记，
- * 否则「填了房间号但机房不在目录里」会变成一条谁也读不到的数据。
- */
-/**
  * 新建项目的默认站点层级 id。
  *
  * 导出来给迁移与测试用：新建与迁移必须指向同一组 id，各写一份必然漂移
@@ -289,6 +285,10 @@ export function defaultSite(): { regions: Region[]; azs: AZ[] } {
   }
 }
 
+/**
+ * 写机房房间号（空字符串即清掉）。目录里没有这个机房时顺手登记，
+ * 否则「填了房间号但机房不在目录里」会变成一条谁也读不到的数据。
+ */
 export function setDatacenterRoom(project: Project, az: string, name: string, room: string): Project {
   const t = name.trim()
   if (!t || !az) return project

@@ -377,10 +377,11 @@ export function deriveIntents(project: Project, options: DeriveOptions = {}): De
       // peer-link 聚合口占 100，其余从 1 起递增，避开冲突
       if (trunkId === peerLinkTrunkId) trunkId += 1
 
-      const role = effectiveRole(link, peer)
+      // 改名 linkRole：外层 role 是 SwitchRole（设备角色），此处是链路语义，同名易误读
+      const linkRole = effectiveRole(link, peer)
       const isAEnd = link.a.device === device.id
 
-      switch (role) {
+      switch (linkRole) {
         case 'peer-link':
           // 已由 M-LAG 配对段处理，跳过
           break

@@ -356,7 +356,7 @@ export function validateProject(p: Project): ValidationIssue[] {
     // 上限挡住把毫米当米填（「3000」当成 3 米写成 3000 米，整条链路预算翻千倍）。
     if (lk.lengthM !== undefined) {
       if (typeof lk.lengthM !== 'number' || !Number.isFinite(lk.lengthM) || lk.lengthM <= 0 || lk.lengthM > MAX_CABLE_LENGTH_M) {
-        issues.push({ level: 'error', message: `链路 ${lk.id} 的长度必须是 0~${MAX_CABLE_LENGTH_M} 之间的正数（单位：米），收到：${lk.lengthM}` })
+        issues.push({ level: 'error', message: `链路 ${lk.id} 的长度必须是大于 0 且不超过 ${MAX_CABLE_LENGTH_M} 的数（单位：米），收到：${lk.lengthM}` })
       }
     }
     // access VLAN 只喂配置生成，此前没校验过范围：一个 99999 会静默写进 pvid 命令。
