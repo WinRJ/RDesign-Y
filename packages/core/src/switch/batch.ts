@@ -147,6 +147,11 @@ function validatePortsRange(at: string, ports: PortsConfig | undefined, issues: 
  * vrrpPriorities 数组或节点 vlans 承载，分别在这两处校验。
  */
 function validateVlanRange(at: string, vlan: VlanDef, issues: ValidationIssue[]): void {
+  // VLAN ID 越界（REQ-096 三层防线）：1-4094 之外会原样进「interface Vlanif99999」「vlan 0」
+  // 刷进设备。录入侧 / 单机意图已拦，批量侧必须补上——planGateways 不过滤 id，防线在这里。
+  if (vlan.id !== undefined && !isValidVlanId(vlan.id)) {
+    issues.push(issue(`${at} id 须为 1-4094 的整数（收到 ${String(vlan.id)}）`))
+  }
   if (vlan.vrrpVrid !== undefined && !isValidVrrpVrid(vlan.vrrpVrid)) {
     issues.push(issue(`${at} vrrpVrid 须为 1-255 的整数（收到 ${String(vlan.vrrpVrid)}）`))
   }

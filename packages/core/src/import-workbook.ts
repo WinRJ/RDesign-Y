@@ -189,6 +189,9 @@ export async function importWorkbook(data: Uint8Array): Promise<WorkbookImportRe
 /**
  * 工作簿导入结果并进项目：设备走既有 mergeIntoProject（按 id / 名字覆盖同名字段），
  * 连线按 id 去重后追加。mergeIntoProject 不接管 links，这里单独做，避免改它的通用签名。
+ *
+ * 注：目录外取值 warn 必须保留——这是「四处置留痕」的导入侧一环，
+ * 丢弃会让 Web 主流程看不到「导出 LLD 时会标注未收录」的提示。
  */
 export function mergeWorkbookIntoProject(project: Project, incoming: WorkbookImportResult): MergeResult {
   const merged = mergeIntoProject(project, { devices: incoming.rows })
@@ -196,7 +199,7 @@ export function mergeWorkbookIntoProject(project: Project, incoming: WorkbookImp
   const added = incoming.links.filter((l) => l.id && !existing.has(l.id))
   return {
     project: { ...merged.project, links: [...merged.project.links, ...added] },
-    issues: [...merged.issues, ...incoming.issues.filter((i) => i.level === 'error')],
+    issues: [...merged.issues, ...incoming.issues],
     notes: [...merged.notes, ...incoming.notes],
   }
 }

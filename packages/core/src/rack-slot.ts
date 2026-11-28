@@ -180,7 +180,10 @@ export function resolveDrop(
   const units = rackUnitsOf(rack)
   if (h > units) return { ok: false, reason: 'no-room' }
 
-  const top = Math.min(units, Math.max(h, Math.round(topU)))
+  // topU 非有限数（如拖拽事件异常传了 NaN）：夹到 h，让设备落柜底而不是算出 u=NaN
+  // 静默丢设备。Math.round(NaN)=NaN → Math.min/max 全链 NaN → findOccupant 判不出占用。
+  const rounded = Number.isFinite(topU) ? Math.round(topU) : h
+  const top = Math.min(units, Math.max(h, rounded))
   const u = top - h + 1
   const occupant = findOccupant(project, rackId, u, h, exceptDeviceId)
   if (occupant) return { ok: false, reason: 'occupied', u, occupant: occupant.name }

@@ -394,7 +394,7 @@ function vendorLabelOf(d: Device): string {
   return findVendorOption(cat, v)?.vendor ?? v
 }
 
-/** 施工标签：<机柜>-<U位>U-<设备名>-<端口>（LLD-C 标签列实证 F01-01U-dc-ISW-1-10GE 1/0/1） */
+/** 施工标签：<机柜>-<U位>U-<设备名>-<端口>（依据多份真实交付 LLD 归纳，标签示例 a01-01U-dc-ISW-1-10GE 1/0/1） */
 function portLabel(idx: DeviceIndex, d: Device, port: string): string {
   return `${rackNameOf(idx, d)}-${d.u}U-${d.name}-${port}`
 }
@@ -438,7 +438,8 @@ function namingTable(project: Project, idx: DeviceIndex): LldTable {
   const rows: LldCell[][] = [
     [1, 'Region', '<城市/区域缩写>，大写', show(project.regions[0]?.name), 'LLD-C 设备命名规范'],
     [2, 'AZ（区域）', '<Region>-AZ<序号>', show(project.azs[0]?.name), 'LLD-C 设备命名规范'],
-    [3, '机房', '<机柜编号>，字母+数字', show(project.racks[0]?.name), 'LLD-C 实证 G12 / F15'],
+    // 依据只写「按多份真实交付 LLD 归纳」，不搬源文件里的真实机房/机柜号（脱敏红线 #3）
+    [3, '机房', '<机柜编号>，字母+数字', show(project.racks[0]?.name), '按多份真实交付 LLD 归纳（机柜编号示例 a01 / b02）'],
     [
       4,
       '交换机（成对）',
@@ -474,7 +475,7 @@ function namingTable(project: Project, idx: DeviceIndex): LldTable {
       '端口标签',
       '<机柜>-<U位>U-<设备名>-<端口>',
       linkA && linkB ? portLabel(idx, linkA, firstLink.a.port) : TODO,
-      'LLD-C 标签本端列实证 F01-01U-dc-ISW-1-10GE 1/0/1',
+      '按多份真实交付 LLD 归纳（标签示例 a01-01U-dc-ISW-1-10GE 1/0/1）；不搬源文件真实机房号（脱敏红线 #3）',
     ],
     [
       10,
@@ -731,7 +732,8 @@ interface InterlinkEntry {
   hostname: string
   iface: string
   ip: string
-  prefix: number
+  /** 掩码前缀。缺失时配对走 peerHostname 优先，网段列回落 <待补充>（地址类不编造 /31） */
+  prefix?: number
   plane?: NetPlane
   peerHostname?: string
   /** 来自 routing.ospf 的互联地址（不是 ports.l3Links） */
@@ -771,7 +773,7 @@ function collectL3(idx: DeviceIndex): InterlinkEntry[] {
         hostname: intent.hostname,
         iface: o.interlinkVlan !== undefined ? `Vlanif${o.interlinkVlan}` : TODO,
         ip: o.interlinkIp,
-        prefix: o.interlinkPrefix ?? 31,
+        prefix: o.interlinkPrefix,
         fromOspf: true,
       })
     }
@@ -785,7 +787,10 @@ function pairOf(entries: InterlinkEntry[], self: string, e: InterlinkEntry): Int
     ? entries.find((o) => o.hostname === e.peerHostname && o.hostname !== self)
     : undefined
   if (named) return named
-  return entries.find((o) => o.hostname !== self && sameSubnet(o.ip, e.ip, Math.min(o.prefix, e.prefix)))
+  // 网段比对：任一端前缀缺失就跳过（sameSubnet 对 undefined 前缀返回 false，会静默配不上）。
+  // 前缀缺失的配对只能靠 peerHostname，配不上由调用方写 <待补充>，不编造前缀硬凑。
+  if (e.prefix === undefined) return undefined
+  return entries.find((o) => o.hostname !== self && o.prefix !== undefined && sameSubnet(o.ip, e.ip, Math.min(o.prefix!, e.prefix!)))
 }
 
 /** 邻居地址对应的直连口；找不到说明该邻居不在任何已规划的三层网段里（配置侧会报 connect-interface 缺失） */
@@ -808,7 +813,7 @@ function interlinkTable(idx: DeviceIndex): LldTable {
         hostname: intent.hostname,
         iface: ospf.interlinkVlan !== undefined ? `Vlanif${ospf.interlinkVlan}` : TODO,
         ip: ospf.interlinkIp,
-        prefix: ospf.interlinkPrefix ?? 31,
+        prefix: ospf.interlinkPrefix,
       }
       const peer = pairOf(entries, intent.hostname, self)
       push([
@@ -818,7 +823,7 @@ function interlinkTable(idx: DeviceIndex): LldTable {
         `${ospf.interlinkIp}/${ospf.interlinkPrefix ?? TODO}`,
         peer?.hostname ?? TODO,
         peer?.ip ?? TODO,
-        cidrOf(ospf.interlinkIp, ospf.interlinkPrefix ?? 31),
+        cidrOf(ospf.interlinkIp, ospf.interlinkPrefix),
         NA,
         NA,
       ])

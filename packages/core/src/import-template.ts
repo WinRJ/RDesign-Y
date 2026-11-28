@@ -34,8 +34,11 @@ export interface TemplateColumn {
 }
 
 /**
- * 服务器模板列。字段名与 import-xlsx.ts 的 DEVICE_FIELDS 对齐，
+ * 服务器模板列。主机名外的字段名与 import-xlsx.ts 的 DEVICE_FIELDS 对齐；
  * 多平面 IP 用独立列（LLD 里也是四列），解析时合进 Device.ips。
+ *
+ * 机房 / 房间号是**机柜级**字段，设备表里只作人读参考、导入器不消费——
+ * 真正生效的机房归属走机柜目录（site.ts），这里保留列是让填表人能对上 LLD 的机房列。
  */
 export const SERVER_TEMPLATE_COLUMNS: TemplateColumn[] = [
   { header: '机房', field: 'datacenter', sample: '中卫 A 楼' },

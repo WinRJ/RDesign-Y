@@ -553,7 +553,7 @@ function writeZteGateways(w: CfgWriter, intent: SwitchIntent): void {
     } else {
       w.add(`ip address ${ph(gateway.ip, 'gatewayIp')} ${prefixToMask(gateway.prefix, 'gatewayMask')}`)
     }
-    w.add(`interface mac-address ${gateway.anycastMac} anycast`)
+    w.add(`interface mac-address ${ph(gateway.anycastMac, 'anycastMac')} anycast`)
     w.add('$')
     w.close()
   }

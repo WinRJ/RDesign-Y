@@ -315,6 +315,15 @@ export async function importDevices(data: Uint8Array, spec: SheetSpec): Promise<
       ? { ip: values.bmcIp?.trim() || undefined, user: values.bmcUser?.trim() || undefined }
       : undefined
 
+    // 多平面 IP：模板里业务内网/存储网是独立列（LLD 也是四列），合进 Device.ips。
+    // 只有合法 IPv4 才接，非法值由 validateProject 点名，不在这层塞进交付物。
+    const ips: Partial<Record<NetPlane, string>> = {}
+    const ipBizInner = values.ipBizInner?.trim()
+    const ipStorage = values.ipStorage?.trim()
+    if (ipBizInner && parseIpv4(ipBizInner) !== undefined) ips['biz-inner'] = ipBizInner
+    if (ipStorage && parseIpv4(ipStorage) !== undefined) ips.storage = ipStorage
+    const hasIps = Object.keys(ips).length > 0
+
     out.push({
       id: name,
       name,
@@ -329,6 +338,7 @@ export async function importDevices(data: Uint8Array, spec: SheetSpec): Promise<
       sn: values.sn?.trim() || undefined,
       hardware,
       bmc,
+      ...(hasIps ? { ips } : {}),
     })
   }
   if (heightFromModel > 0) notes.push(`${heightFromModel} 行按设备型号的公开规格预填高度（仅补缺失，表内显式值优先），现场核对`)

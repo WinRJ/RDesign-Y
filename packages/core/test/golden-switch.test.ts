@@ -142,7 +142,9 @@ function referenceIntent(vendor: VendorId): SwitchIntent {
   return {
     ...base,
     vlans: structural.map((v, i) =>
-      i === 0 ? { ...v, ip: '10.20.89.11', cidr: '10.20.89.0/24', gatewayEnabled: true } : v,
+      // 首个 VLAN 终结网关：中兴 anycast MAC 是地址类必填项，齐全夹具给合成值，
+      // 否则生成器落 {anycastMac} 占位（那是缺值时的正确兜底，但齐全场景要参数齐全）
+      i === 0 ? { ...v, ip: '10.20.89.11', cidr: '10.20.89.0/24', gatewayEnabled: true, anycastMac: '0000-0000-0003' } : v,
     ),
     ports: { ...base.ports, physicalPorts },
   }

@@ -188,7 +188,8 @@ const expectations: Record<SwitchIntent['vendor'], string[]> = {
   h3c: ['vrrp vrid 92 virtual-ip 10.10.92.1', 'dhcp select relay', 'dhcp relay server-address 10.10.91.10'],
   maipu: ['vrrp 92 ip 10.10.92.1', 'vrrp 92 static', 'ip dhcp relay server-address 10.10.91.10'],
   ruijie: ['vrrp 92 ip 10.10.92.1', 'vrrp mode dual-active', 'ip helper-address 10.10.91.10'],
-  zte: ['ip address 10.10.92.2 255.255.255.192 secondary extra-mc-lag', 'interface mac-address 0000.0000.0092 anycast', 'relay server group 92'],
+  // anycastMac 未提供：中兴走 {anycastMac} 占位，不凭 VLAN ID 编造（地址类不编造）
+  zte: ['ip address 10.10.92.2 255.255.255.192 secondary extra-mc-lag', 'interface mac-address {anycastMac} anycast', 'relay server group 92'],
 }
 
 for (const vendor of Object.keys(expectations) as SwitchIntent['vendor'][]) {

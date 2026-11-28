@@ -565,8 +565,9 @@ function sameModel(a: string, b: string): boolean {
  * 不能当成「这台设备型号填错了」——两种情况对用户要做的事完全不同。
  */
 export function isVendorListed(type: DeviceType, vendor?: string): boolean {
-  const v = vendor?.trim()
-  if (!v) return true
+  // 厂商未填按华为查（与 `Device.vendor` 缺省语义、isModelListed 一致），
+  // 否则「没填厂商」等于绕过检查，目录外判定对这一类静默放行
+  const v = vendor?.trim() || 'huawei'
   return findVendorOption(getCategoryByType(type), v) !== undefined
 }
 
