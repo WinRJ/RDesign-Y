@@ -329,7 +329,7 @@ test('第 2 步：台账字段真正填进表，而不是仍在缺口清单里',
   const srv = tableOf('服务器信息表')
   const col = (name: string) => srv.columns.indexOf(name)
   const row = srv.rows.find((r) => r[col('主机名')] === 'srv-01')!
-  assert.strictEqual(row[col('机房')], '中卫 A 楼', '机房应从所属机柜推导')
+  assert.strictEqual(row[col('机房')], 'DC-A', '机房应从所属机柜推导')
   assert.strictEqual(row[col('房间号')], 'A-201')
   assert.match(String(row[col('CPU')]), /鲲鹏920/)
   assert.strictEqual(row[col('内存')], '16×32GB')
@@ -346,7 +346,7 @@ test('第 2 步：台账字段真正填进表，而不是仍在缺口清单里',
   const net = tableOf('网络设备信息表')
   const ncol = (name: string) => net.columns.indexOf(name)
   const sw = net.rows.find((r) => r[ncol('主机名')] === 'SW-CORE-01')!
-  assert.strictEqual(sw[ncol('机房')], '中卫 A 楼')
+  assert.strictEqual(sw[ncol('机房')], 'DC-A')
   assert.strictEqual(sw[ncol('SN号')], '2102312XYZ0001')
 })
 

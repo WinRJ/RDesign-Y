@@ -222,9 +222,9 @@ section('房间号在机房级')
 
 test('机房房间号优先；机柜没有归属机房时回落到柜级旧字段', () => {
   const p = proj([])
-  p.datacenters = [{ name: '中卫 A 楼', az: 'a1', room: 'A-201' }]
+  p.datacenters = [{ name: 'DC-A', az: 'a1', room: 'A-201' }]
   p.racks = [
-    { id: 'k1', name: 'K1', units: 42, az: 'a1', datacenter: '中卫 A 楼' },
+    { id: 'k1', name: 'K1', units: 42, az: 'a1', datacenter: 'DC-A' },
     { id: 'k2', name: 'K2', units: 42, az: 'a1', room: 'B-101' },
   ]
   assert.strictEqual(roomOf(p, p.racks[0]), 'A-201')
@@ -233,17 +233,17 @@ test('机房房间号优先；机柜没有归属机房时回落到柜级旧字�
 
 test('机房里填了房间号就以机房为准，不被柜级旧值盖掉', () => {
   const p = proj([])
-  p.datacenters = [{ name: '中卫 A 楼', az: 'a1', room: 'A-201' }]
-  p.racks = [{ id: 'k1', name: 'K1', units: 42, az: 'a1', datacenter: '中卫 A 楼', room: 'A-999' }]
+  p.datacenters = [{ name: 'DC-A', az: 'a1', room: 'A-201' }]
+  p.racks = [{ id: 'k1', name: 'K1', units: 42, az: 'a1', datacenter: 'DC-A', room: 'A-999' }]
   assert.strictEqual(roomOf(p, p.racks[0]), 'A-201')
 })
 
 test('写机房房间号：目录里没有这个机房时顺手登记；空值即清除', () => {
   const p = proj([])
-  p.racks = [{ id: 'k1', name: 'K1', units: 42, az: 'a1', datacenter: '中卫 A 楼' }]
-  const withRoom = setDatacenterRoom(p, 'a1', '中卫 A 楼', 'A-201')
-  assert.deepStrictEqual(withRoom.datacenters, [{ name: '中卫 A 楼', az: 'a1', room: 'A-201' }])
-  const cleared = setDatacenterRoom(withRoom, 'a1', '中卫 A 楼', '')
+  p.racks = [{ id: 'k1', name: 'K1', units: 42, az: 'a1', datacenter: 'DC-A' }]
+  const withRoom = setDatacenterRoom(p, 'a1', 'DC-A', 'A-201')
+  assert.deepStrictEqual(withRoom.datacenters, [{ name: 'DC-A', az: 'a1', room: 'A-201' }])
+  const cleared = setDatacenterRoom(withRoom, 'a1', 'DC-A', '')
   assert.strictEqual(cleared.datacenters?.[0].room, undefined)
   assert.ok(!('room' in (cleared.datacenters?.[0] ?? {})), '清空后不留空字符串')
 })

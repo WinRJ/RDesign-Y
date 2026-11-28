@@ -783,7 +783,7 @@ function DatacenterNameField({ value, onCommit }: { value: string; onCommit: (v:
       onKeyDown={(e) => {
         if (e.key === 'Enter') e.currentTarget.blur()
       }}
-      placeholder="机房名（如 中卫 A 楼）"
+      placeholder="机房名（如 DC-A）"
     />
   )
 }

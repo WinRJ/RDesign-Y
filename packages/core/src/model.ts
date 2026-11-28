@@ -140,7 +140,7 @@ export interface Rack {
    * 同一个机柜里的设备必然在同一房间，逐台填就会漂移（改机柜位置要改几十条设备）。
    * LLD 的「服务器信息表 / 网络设备信息表」里的机房列由 device.rack → rack 推导。
    */
-  datacenter?: string // 机房名，如「中卫 A 楼」
+  datacenter?: string // 机房名，如「DC-A」
   /**
    * 房间号（遗留逐柜字段）。**新数据不再写它**，房间号在 `Datacenter.room`。
    * 只服务「没有归属机房的老机柜」：读取一律走 `site.ts` 的 `roomOf()`，
@@ -317,14 +317,15 @@ export function sampleProject(): Project {
       { id: 'az-1', name: 'AZ1', region: 'region-1' },
       { id: 'az-2', name: 'AZ2', region: 'region-1' },
     ],
-    // 机房目录：房间号在机房这一级（一个机房一个房间），机柜不再各存一份
+    // 机房目录：房间号在机房这一级（一个机房一个房间），机柜不再各存一份。
+    // 示例值用中性占位 DC-A——参考规划文件里的真实地名不进代码（脱敏红线 #3）
     datacenters: [
-      { name: '中卫 A 楼', az: 'az-1', room: 'A-201' },
-      { name: '中卫 A 楼', az: 'az-2', room: 'A-202' },
+      { name: 'DC-A', az: 'az-1', room: 'A-201' },
+      { name: 'DC-A', az: 'az-2', room: 'A-202' },
     ],
     racks: [
-      { id: 'R01', name: 'R01', units: 42, az: 'az-1', datacenter: '中卫 A 楼' },
-      { id: 'R02', name: 'R02', units: 42, az: 'az-2', datacenter: '中卫 A 楼' },
+      { id: 'R01', name: 'R01', units: 42, az: 'az-1', datacenter: 'DC-A' },
+      { id: 'R02', name: 'R02', units: 42, az: 'az-2', datacenter: 'DC-A' },
     ],
     devices: [
       { id: 'sw-core-01', name: 'SW-CORE-01', type: 'switch', role: 'PSW', model: 'CE6881-48S6CQ', rack: 'R01', u: 40, height: 1, vendor: 'huawei', mgmtIp: '10.255.0.11', sn: '2102312XYZ0001', vlans: [10, 20, 100] },

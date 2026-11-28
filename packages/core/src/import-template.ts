@@ -41,7 +41,7 @@ export interface TemplateColumn {
  * 真正生效的机房归属走机柜目录（site.ts），这里保留列是让填表人能对上 LLD 的机房列。
  */
 export const SERVER_TEMPLATE_COLUMNS: TemplateColumn[] = [
-  { header: '机房', field: 'datacenter', sample: '中卫 A 楼' },
+  { header: '机房', field: 'datacenter', sample: 'DC-A' },
   { header: '房间号', field: 'room', sample: 'A-201' },
   { header: '主机名', field: 'name', sample: 'master1-a01-01u-101-xx', required: true },
   { header: '类型', field: 'type', sample: '服务器', required: true },
@@ -68,7 +68,7 @@ export const SERVER_TEMPLATE_COLUMNS: TemplateColumn[] = [
  * LLD 的"设备角色/角色说明/console密码"是输出字段，模板里只留一个"角色"输入列。
  */
 export const NETWORK_TEMPLATE_COLUMNS: TemplateColumn[] = [
-  { header: '机房', field: 'datacenter', sample: '中卫 A 楼' },
+  { header: '机房', field: 'datacenter', sample: 'DC-A' },
   { header: '房间号', field: 'room', sample: 'A-201' },
   { header: '主机名', field: 'name', sample: 'dc-ASW-1.1', required: true },
   { header: '类型', field: 'type', sample: '交换机', required: true },

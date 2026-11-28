@@ -114,7 +114,7 @@ test('往返 YAML：新增字段不丢（机房在 Rack，台账在 Device）', 
   const p = sampleProject()
   const text = projectToYaml(p)
   const again = parseProject(text)
-  assert.strictEqual(again.project?.racks[0].datacenter, '中卫 A 楼')
+  assert.strictEqual(again.project?.racks[0].datacenter, 'DC-A')
   assert.strictEqual(again.project?.devices[5].hardware?.cpu, '2×鲲鹏920 5250 48Core')
   assert.strictEqual(again.project?.devices[5].bmc?.user, 'Administrator')
   assert.strictEqual(again.project?.devices[5].ips?.['biz-inner'], '192.168.10.11')
