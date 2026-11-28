@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>自动连线依据表 - 块 B/C</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; margin: 20px; color: #333; }
+  h1 { font-size: 20px; border-bottom: 2px solid #1677FF; padding-bottom: 8px; }
+  h2 { font-size: 16px; margin-top: 24px; color: #1677FF; }
+  h3 { font-size: 14px; margin-top: 16px; color: #666; }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 13px; }
+  th { background: #1677FF; color: white; padding: 8px; text-align: left; font-weight: 500; }
+  td { border: 1px solid #d9d9d9; padding: 6px 8px; }
+  tr:nth-child(even) { background: #fafafa; }
+  .uncertain { color: #d46b08; background: #fff7e6 !important; font-weight: 500; }
+  .missing { color: #d4380d; font-weight: 500; }
+  .ok { color: #389e0d; }
+  .note { background: #f6ffed; border-left: 3px solid #52c41a; padding: 10px 12px; margin: 8px 0; font-size: 12px; }
+  .warn { background: #fffbe6; border-left: 3px solid #faad14; padding: 10px 12px; margin: 8px 0; font-size: 12px; }
+  code { background: #f5f5f5; padding: 2px 5px; border-radius: 3px; font-family: Consolas, monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+
+<h1>自动连线依据表 —— 块 B（交换机之间）/ 块 C（交换机→安全设备）</h1>
+
+<div class="note">
+<strong>依据来源</strong>：<code>STRUCTURE_SLOTS</code>（best-practice.ts）定义了每个结构下存在的「角色 + 平面」组合。
+本表在这些槽位的基础上，标注每个角色的上联目标（块 B）与安全设备挂载锚点（块 C）。<br>
+<strong>端口规则</strong>：交换机侧端口一律不猜，进 <code>gaps</code> 让用户填。
+</div>
+
+<!-- ============ 块 B ============ -->
+<h2>块 B：交换机之间的自动上联依据</h2>
+
+<h3>三网融合（triple-fused）</h3>
+<table>
+  <tr>
+    <th>角色 / 平面 / 用途</th>
+    <th>定位</th>
+    <th>上联目标</th>
+    <th>link.role</th>
+    <th>状态</th>
+  </tr>
+  <tr>
+    <td><code>PSW / mgmt</code></td>
+    <td>融合网汇聚（Spine），部署 M-LAG</td>
+    <td>核心交换机</td>
+    <td>trunk-uplink</td>
+    <td class="missing">不自动（核心不在 slots）</td>
+  </tr>
+  <tr>
+    <td><code>ASW(compute) / mgmt</code></td>
+    <td>融合网接入（Leaf），接计算/管理/存储网卡</td>
+    <td>PSW / mgmt</td>
+    <td>trunk-uplink</td>
+    <td class="ok">自动</td>
+  </tr>
+  <tr>
+    <td><code>ASW(stor-mgmt) / mgmt</code></td>
+    <td>块存储业务接入组</td>
+    <td>PSW / mgmt</td>
+    <td>trunk-uplink</td>
+    <td class="ok">自动</td>
+  </tr>
+  <tr>
+    <td><code>ASW(stor-service) / mgmt</code></td>
+    <td>块存储内部接入组</td>
+    <td>PSW / mgmt</td>
+    <td>trunk-uplink</td>
+    <td class="ok">自动</td>
+  </tr>
+  <tr class="uncertain">
+    <td><code>ISW / biz-outer</code></td>
+    <td>业务外网出口</td>
+    <td><strong>待拍板</strong>：PSW(mgmt) 或独立上联核心</td>
+    <td>?</td>
+    <td class="missing">❓ ISW 上联归属待定</td>
+  </tr>
+  <tr>
+    <td><code>OASW / oob</code></td>
+    <td>服务器 IPMI 带外接入</td>
+    <td>OSW / oob</td>
+    <td>server-access</td>
+    <td class="ok">自动</td>
+  </tr>
+  <tr>
+    <td><code>OSW / oob</code></td>
+    <td>带外汇聚</td>
+    <td>OGSW / oob</td>
+    <td>trunk-uplink</td>
+    <td class="ok">自动</td>
+  </tr>
+  <tr>
+    <td><code>OGSW / oob</code></td>
+    <td>带外管理核心</td>
+    <td>运营商网管</td>
+    <td>—</td>
+    <td class="missing">不自动（外线）</td>
+  </tr>
+</table>
+
+<h3>两网分离（dual-separated）</h3>
+<table>
+  <tr>
+    <th>角色 / 平面 / 用途</th>
+    <th>定位</th>
+    <th>上联目标</th>
+    <th>link.role</th>
+    <th>状态</th>
+  </tr>
+  <tr>
+    <td><code>PSW / mgmt</code></td>
+    <td>管理网（含存储）汇聚</td>
+    <td>核心交换机</td>
+    <td>trunk-uplink</td>
+    <td class="missing">不自动</td>
+  </tr>
+  <tr>
+    <td><code>ASW(compute) / mgmt</code></td>
+    <td>管理网接入，允许 89/91/951</td>
+    <td>PSW / mgmt</td>
+    <td>trunk-uplink</td>
+    <td class="ok">自动</td>
+  </tr>
+  <tr>
+    <td><code>ASW(stor-mgmt) / mgmt</code></td>
+    <td>存储集群接入组</td>
+    <td>PSW / mgmt</td>
+    <td>trunk-uplink</td>
+    <td class="ok">自动</td>
+  </tr>
+  <tr>
+    <td><code>ASW(stor-service) / mgmt</code></td>
+    <td>存储业务接入组</td>
+    <td>PSW / mgmt</td>
+    <td>trunk-uplink</td>
+    <td class="ok">自动</td>
+  </tr>
+  <tr>
+    <td><code>PSW / biz-inner</code></td>
+    <td>业务内网汇聚（两台之间不互联）</td>
+    <td>核心交换机</td>
+    <td>trunk-uplink</td>
+    <td class="missing">不自动</td>
+  </tr>
+  <tr>
+    <td><code>ASW / biz-inner</code></td>
+    <td>业务内网接入，仅允许 92</td>
+    <td>PSW / biz-inner</td>
+    <td>trunk-uplink</td>
+    <td class="ok">自动</td>
+  </tr>
+  <tr class="uncertain">
+    <td><code>ISW / biz-outer</code></td>
+    <td>业务外网出口</td>
+    <td><strong>待拍板</strong>：PSW(biz-inner) 或 PSW(mgmt) 或核心</td>
+    <td>?</td>
+    <td class="missing">❓ ISW 上联归属待定</td>
+  </tr>
+  <tr>
+    <td><code>OASW → OSW → OGSW / oob</code></td>
+    <td>带外三层</td>
+    <td>同三网融合</td>
+    <td>同上</td>
+    <td class="ok">自动</td>
+  </tr>
+</table>
+
+<h3>三网分离（triple-separated）</h3>
+<table>
+  <tr>
+    <th>角色 / 平面 / 用途</th>
+    <th>定位</th>
+    <th>上联目标</th>
+    <th>link.role</th>
+    <th>状态</th>
+  </tr>
+  <tr>
+    <td><code>PSW / mgmt</code></td>
+    <td>管理网汇聚</td>
+    <td>核心交换机</td>
+    <td>trunk-uplink</td>
+    <td class="missing">不自动</td>
+  </tr>
+  <tr>
+    <td><code>ASW(compute) / mgmt</code></td>
+    <td>管理网接入，仅允许 89/91</td>
+    <td>PSW / mgmt</td>
+    <td>trunk-uplink</td>
+    <td class="ok">自动</td>
+  </tr>
+  <tr>
+    <td><code>PSW / biz-inner</code></td>
+    <td>业务内网汇聚</td>
+    <td>核心交换机</td>
+    <td>trunk-uplink</td>
+    <td class="missing">不自动</td>
+  </tr>
+  <tr>
+    <td><code>ASW / biz-inner</code></td>
+    <td>业务内网接入，仅允许 92</td>
+    <td>PSW / biz-inner</td>
+    <td>trunk-uplink</td>
+    <td class="ok">自动</td>
+  </tr>
+  <tr>
+    <td><code>PSW / storage</code></td>
+    <td>存储网汇聚（与业务内网 PSW 独立）</td>
+    <td>核心交换机</td>
+    <td>trunk-uplink</td>
+    <td class="missing">不自动</td>
+  </tr>
+  <tr>
+    <td><code>ASW(compute) / storage</code></td>
+    <td>本地存储网接入（951）</td>
+    <td>PSW / storage</td>
+    <td>trunk-uplink</td>
+    <td class="ok">自动</td>
+  </tr>
+  <tr>
+    <td><code>ASW(stor-mgmt) / storage</code></td>
+    <td>存储集群接入组</td>
+    <td>PSW / storage</td>
+    <td>trunk-uplink</td>
+    <td class="ok">自动</td>
+  </tr>
+  <tr>
+    <td><code>ASW(stor-service) / storage</code></td>
+    <td>存储业务接入组</td>
+    <td>PSW / storage</td>
+    <td>trunk-uplink</td>
+    <td class="ok">自动</td>
+  </tr>
+  <tr class="uncertain">
+    <td><code>ISW / biz-outer</code></td>
+    <td>业务外网出口</td>
+    <td><strong>待拍板</strong>：PSW(biz-inner) 或核心</td>
+    <td>?</td>
+    <td class="missing">❓ ISW 上联归属待定</td>
+  </tr>
+  <tr>
+    <td><code>OASW → OSW → OGSW / oob</code></td>
+    <td>带外三层</td>
+    <td>同三网融合</td>
+    <td>同上</td>
+    <td class="ok">自动</td>
+  </tr>
+</table>
+
+<!-- ============ 块 C ============ -->
+<h2>块 C：交换机 → 安全设备挂载锚点（草案）</h2>
+
+<div class="warn">
+<strong>现状</strong>：安全设备（<code>type=firewall</code>）在 <code>catalog.ts</code> 有角色定义（如 <code>egress-fw</code> 业务边界防火墙），
+但不在 <code>STRUCTURE_SLOTS</code> 里，挂载锚点（旁挂到哪台 ASW/PSW 或串接到哪两层之间）没有结构定义。<br>
+<strong>下面是草案，需你拍板每个安全角色的挂载锚点。</strong>
+</div>
+
+<table>
+  <tr>
+    <th>安全角色</th>
+    <th>典型位置</th>
+    <th>挂载锚点（草案）</th>
+    <th>link.role</th>
+    <th>状态</th>
+  </tr>
+  <tr class="uncertain">
+    <td><code>egress-fw</code>（业务边界防火墙）</td>
+    <td>出口，保护 biz-outer 流量</td>
+    <td>旁挂 ISW(biz-outer)？或串接 ISW↔PSW？</td>
+    <td>fw-transit</td>
+    <td class="missing">❓ 锚点待定</td>
+  </tr>
+  <tr>
+    <td>（其他安全角色，等 catalog 补全）</td>
+    <td>—</td>
+    <td>—</td>
+    <td>—</td>
+    <td class="missing">未定义</td>
+  </tr>
+</table>
+
+<!-- ============ 等你拍板 ============ -->
+<h2>等你拍板的 3 个点</h2>
+
+<div style="background:#fff2e8; border:2px solid #ff7a45; padding:12px 16px; border-radius:4px; margin:16px 0;">
+<strong>① ISW 上联到哪个 PSW？</strong><br>
+三网融合只有一个 PSW(mgmt)——上联它，还是独立上联核心？<br>
+两网分离 / 三网分离有 PSW(biz-inner) 和 PSW(mgmt)——上联哪个？<br>
+<em>我的建议：两网/三网分离 → PSW(biz-inner)（业务外网从业务内网出去）；三网融合 → PSW(mgmt)（唯一选择）。</em>
+</div>
+
+<div style="background:#fff2e8; border:2px solid #ff7a45; padding:12px 16px; border-radius:4px; margin:16px 0;">
+<strong>② egress-fw 挂载方式？</strong><br>
+旁挂到 ISW（ISW 一个口接 FW，策略路由/NQA 切换）？<br>
+还是串接到 ISW↔PSW 之间（ISW→FW→PSW）？<br>
+<em>我的建议：按 RJ 之前定的「旁挂=串接统一按三层口处理」，这版先统一用 <code>fw-transit</code> 链路表达，两端地址各写。</em>
+</div>
+
+<div style="background:#fff2e8; border:2px solid #ff7a45; padding:12px 16px; border-radius:4px; margin:16px 0;">
+<strong>③ 派生链路写回还是只读？</strong><br>
+A. <strong>写回</strong>（<code>syncUplinkLinks</code> 同思路）：派生后写进 <code>project.links</code>，接线表可改端口/介质，下次改结构不冲掉人工改的值。<br>
+B. <strong>只读</strong>（<code>effectiveLinks</code> 同思路）：派生只在读取时合成，不写 <code>project.links</code>。<br>
+<em>我的建议：写回。理由同 <code>uplink.ts</code>——介质与长度是现场实测值，只能人填，只读派生的线在接线表里改不了。</em>
+</div>
+
+<h2>派生规则（确认后实现）</h2>
+
+<div class="note">
+<strong>同机柜优先配对</strong>：ASW 上联到同机柜（或同 AZ）的 PSW，避免跨机柜长距布线。<br>
+<strong>成对 PSW 双上联</strong>：PSW 配 M-LAG 对时，ASW 上联到两台 PSW 各一条。<br>
+<strong>交换机侧端口进 gaps</strong>：不猜端口名，接线表以 <code>—</code> 呈现让人填。<br>
+<strong>M-LAG peer-link 已有</strong>：两台配对交换机之间的横连已自动派生，本表不重复。
+</div>
+
+</body>
+</html>
