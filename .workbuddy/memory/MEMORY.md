@@ -111,9 +111,12 @@ Node v22.22.2 / npm 10.9.7（≥20）；workspaces 依赖已安装。
     NQA+前缀策略+BGP import-route 联动建议暂缓）。
   - REQ-107：拓扑节点改用 RJ 指定图标。等 RJ 给图标：最小集 6 个（交换机/服务器/防火墙/路由器/存储/其他），
     按角色细化则再要「角色→图标文件」表。格式优先 SVG；图标内嵌进导出 SVG，core 只吃 data URI 不读文件。
-  - REQ-109（2026-11-28 做）：规划阶段表达设备间连线语义。`Link` 现在只有两端端口+介质，派生按「对端是不是服务器」二分，
-    交换机之间/连防火墙全当 trunk，推不出 `ports.l3Links` 与 `routing.bgp.peers`。讨论提纲：`Link.role` 六种取值、
-    三层地址两端各写（不自动分配）、安全设备旁挂/串接/HA、交换机间链路细分、界面录入口、校验口径。
+  - REQ-109（**已交付 2026-11-28**）：规划阶段表达设备间连线语义。RJ 拍板三项：① `Link.role` 5 取值
+    （server-access / trunk-uplink / l3-interconnect / fw-transit / peer-link，保留 fw-transit 单列）；
+    ③ 旁挂=串接统一按三层口处理、HA 本轮不做；⑤ 只做拓扑浮层 role 下拉不做批量。实现：`model.ts` 加 role +
+    两端三层地址（可选字段不升 version，旧数据无 role 派生按对端类型二分兜底）、`derive.ts` role 分流产出
+    `ports.l3Links` + `routing.bgp.peers`（缺地址进 gaps 不猜、两端不同网段 warn）、`yaml.ts` role/地址校验、
+    `TopologyCanvas.tsx` 浮层 role 下拉 + 三层地址展开。后续可扩：交换机间聚合/堆叠、BGP 邻居 AS 自动推导、HA。
   - REQ-110（**已交付 2026-11-27**）：顶栏按钮按作用域分三组（模板 / 当前项目导出 / 当前项目覆盖与本地）+ 组间竖分隔线，
     文案写对象与后果（上传模板→导入模板、LLD→导出 LLD、下载 YAML→导出 YAML、上传 YAML→导入 YAML、重置示例→用示例覆盖）；
     两个覆盖型操作加二次确认（导入 YAML 确认在选文件之前、用示例覆盖确认后可取消），报清丢多少数据 + 留档先导出 YAML。

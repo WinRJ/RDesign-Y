@@ -1645,16 +1645,19 @@ REQ-094 / REQ-095：录入侧 `parseSwitchIntent` / `validatePlanShape` 报 erro
       格式优先 SVG（内嵌后导出图不膨胀）。技术路径已确认可行：图标内嵌进导出 SVG（CLI 单独打开也有图），
       core 只消费「图标 id → data URI」不读文件（守零 IO 红线），布局与连线偏移不动，节点内留 32×32 图标位。
 
-- [ ] **规划阶段表达设备间连线语义（REQ-109，待办，2026-11-28 做）** —— RJ 2026-11-27 指定：
-      生成交换机配置需要知道「交换机↔交换机、交换机↔安全设备」是什么关系，现在 `Link` 只有两端端口与介质，
-      没有语义。派生只按「对端是不是服务器/存储」二分（是→access，否→trunk），于是交换机之间、连防火墙、
-      连路由器全被当成一条二层 trunk，`ports.l3Links`（三层互联口）与 `routing.bgp.peers`（BGP 邻居）
-      一个都推不出，整份配置里这两段永远是骨架。
-      讨论提纲：① 语义放 `Link.role`（server-access / trunk-uplink / l3-interconnect / peer-link / fw-transit / mgmt）
-      还是放设备意图；② 三层地址怎么录（两端各写 ip+prefix，遵守「不自动分配」的既有决定）；
-      ③ 安全设备的接入形态（旁挂 / 串接 / 双机热备）怎么表达；④ 交换机间链路是否再分单链路 / 聚合 / 交叉上联 / 堆叠；
-      ⑤ 界面怎么录（拓扑浮层选语义还是表格批量）；⑥ 校验口径（三层口成对同网段、地址不复用、BGP 邻居落在三层口网段内）。
-      建议的最小第一步：只加 `role` + 两端地址，先支持 l3-interconnect 与 trunk-uplink，安全设备先按三层口处理。
+- [x] **规划阶段表达设备间连线语义（REQ-109，2026-11-28 已交付）** —— RJ 2026-11-28 拍板：
+      ① `Link.role` 5 取值（`server-access` / `trunk-uplink` / `l3-interconnect` / `fw-transit` / `peer-link`，
+      保留 `fw-transit` 单列）；③ 旁挂=串接统一按三层口处理、HA 双机热备本轮不做；
+      ⑤ 界面只做拓扑浮层 role 下拉，不做批量表格。**最小第一步已交付**：
+      - `model.ts`：`Link.role` + `aIp/aPrefix/bIp/bPrefix`（可选字段，不升 schema version；旧数据无 role 时
+        派生按对端类型二分兜底，不丢行为）。
+      - `derive.ts`：`effectiveRole` 兜底函数 + role 分流——三层互联/防火墙旁挂产出 `ports.l3Links` 与
+        `routing.bgp.peers`；两端地址缺任一端进 gaps 点名，绝不自动分配（守「地址不编」）；两端不同网段报 warn。
+      - `yaml.ts`：role 非法报 error、三层地址格式与前缀非法报 error、三层语义两端全空报 warn（不阻断）。
+      - `TopologyCanvas.tsx`：浮层 role 下拉 + 选三层语义时展开两端地址字段（A/B 各地址+前缀）。
+      - 测试：`derive.test.ts` 7 组（旧数据兜底、三层互联产出、缺地址不猜、不同网段 warn、显式 server-access、
+        peer-link 不重复出、防火墙旁挂）；`limits.test.ts` 3 组（role 合法性、地址格式、两端全空 warn）。
+      **后续可扩**：交换机间聚合/堆叠、BGP 邻居 AS 自动推导、交叉上联细分、HA 双机热备。
 
 - [x] **顶栏按钮写清生效范围（REQ-110，2026-11-27）** —— RJ 2026-11-27 指出：顶栏只有「下载模板」能看明白
       （静态模板、不依赖项目），其余六个都说不出作用在哪个项目、会不会覆盖数据。本轮按作用域分成三组、

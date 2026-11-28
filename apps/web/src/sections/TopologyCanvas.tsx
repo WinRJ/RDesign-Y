@@ -14,10 +14,10 @@
 // 但不阻断——防火墙、服务器没有面板表，硬拦会让合法端口填不进去。
 
 import { useMemo, useRef, useState, useCallback } from 'react'
-import type { Device, Link, Project } from '@rdesign/core'
+import type { Device, Link, LinkRole, Project } from '@rdesign/core'
 import {
   computeEdgeOffsets, defaultPortsOf, describePanel, effectiveLinks, layoutTopology, resolvePanel, MEDIA_HINTS,
-  NODE_W, NODE_H, TYPE_COLORS, MAX_CABLE_LENGTH_M, isValidCableLength, type TopoNode,
+  NODE_W, NODE_H, TYPE_COLORS, MAX_CABLE_LENGTH_M, isValidCableLength, LINK_ROLES, LINK_ROLE_LABEL, type TopoNode,
 } from '@rdesign/core'
 import { downloadSvg } from '@/lib/export'
 import { Button } from '@/components/ui/button'
@@ -394,6 +394,71 @@ function LinkPortEditor({
       <datalist id={listId}>
         {[...new Set([...hintA.ports, ...hintB.ports])].map((p) => <option key={p} value={p} />)}
       </datalist>
+
+      {/* 链路语义（REQ-109）：选三层互联/防火墙旁挂时展开两端地址，
+          地址两端各写、绝不自动分配（守既有「地址不编」的决定） */}
+      <div className="mt-3 flex items-center gap-1.5">
+        <span className="w-3 shrink-0 font-mono text-[10px] text-slate-400" />
+        <select
+          className="h-7 w-full rounded border border-slate-300 bg-white px-1.5 font-mono text-xs text-slate-700"
+          value={link.role ?? ''}
+          onChange={(e) => {
+            const v = e.target.value
+            onChange({ role: (v || undefined) as LinkRole | undefined })
+          }}
+        >
+          <option value="">（未指定：按对端类型自动判断）</option>
+          {LINK_ROLES.map((r) => <option key={r} value={r}>{LINK_ROLE_LABEL[r]}</option>)}
+        </select>
+      </div>
+
+      {(link.role === 'l3-interconnect' || link.role === 'fw-transit') && (
+        <div className="mt-2 space-y-1.5 rounded border border-slate-200 bg-slate-50 p-2">
+          <p className="font-mono text-[10px] text-slate-500">
+            三层互联地址：两端各写，留空会在派生报告点名（不自动分配）
+          </p>
+          <div className="flex items-center gap-1.5">
+            <span className="w-3 shrink-0 font-mono text-[10px] text-slate-400">A</span>
+            <Input
+              className="h-7 w-32 font-mono text-xs"
+              value={link.aIp ?? ''}
+              placeholder="A 端地址"
+              onChange={(e) => onChange({ aIp: e.target.value || undefined })}
+            />
+            <Input
+              className="h-7 w-16 font-mono text-xs"
+              type="number"
+              min="0" max="32"
+              value={link.aPrefix ?? ''}
+              placeholder="前缀"
+              onChange={(e) => {
+                const n = e.target.value === '' ? undefined : Number(e.target.value)
+                onChange({ aPrefix: n })
+              }}
+            />
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="w-3 shrink-0 font-mono text-[10px] text-slate-400">B</span>
+            <Input
+              className="h-7 w-32 font-mono text-xs"
+              value={link.bIp ?? ''}
+              placeholder="B 端地址"
+              onChange={(e) => onChange({ bIp: e.target.value || undefined })}
+            />
+            <Input
+              className="h-7 w-16 font-mono text-xs"
+              type="number"
+              min="0" max="32"
+              value={link.bPrefix ?? ''}
+              placeholder="前缀"
+              onChange={(e) => {
+                const n = e.target.value === '' ? undefined : Number(e.target.value)
+                onChange({ bPrefix: n })
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       <div className="mt-3 flex items-center gap-1.5">
         <span className="w-3 shrink-0 font-mono text-[10px] text-slate-400" />

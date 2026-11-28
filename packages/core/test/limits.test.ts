@@ -168,6 +168,43 @@ test('链路长度超上限报 error（回归，文案带上上限值）', () =>
   has(hit ?? '', String(MAX_CABLE_LENGTH_M))
 })
 
+test('REQ-109：链路 role 非法报 error，合法值放行', () => {
+  const mk = (role: string | undefined): Project => {
+    const p = proj([dev('a', 'k1', 1), dev('b', 'k1', 2)])
+    p.links = [{ id: 'l1', a: { device: 'a', port: 'eth0' }, b: { device: 'b', port: 'eth0' }, media: 'DAC', role }]
+    return p
+  }
+  assert.ok(msgs(mk('bogus-role')).some((m) => m.includes('role 非法')), '非法 role 应报 error')
+  // 合法 role 不报 role 非法
+  for (const ok of ['server-access', 'trunk-uplink', 'l3-interconnect', 'fw-transit', 'peer-link']) {
+    assert.ok(!msgs(mk(ok)).some((m) => m.includes('role 非法')), `role=${ok} 不应报错`)
+  }
+})
+
+test('REQ-109：三层互联地址格式非法报 error，合法地址不报', () => {
+  const mk = (aIp: string | undefined, aPrefix: number | undefined): Project => {
+    const p = proj([dev('a', 'k1', 1), dev('b', 'k1', 2)])
+    p.links = [{ id: 'l1', a: { device: 'a', port: 'eth0' }, b: { device: 'b', port: 'eth0' }, media: 'DAC',
+      role: 'l3-interconnect', aIp, aPrefix }]
+    return p
+  }
+  // 非法 IP
+  assert.ok(msgs(mk('999.999.0.0', 31)).some((m) => m.includes('互联地址格式非法')), '非法 IP 应报 error')
+  // 非法 prefix
+  assert.ok(msgs(mk('10.0.0.0', 99)).some((m) => m.includes('互联掩码前缀非法')), 'prefix=99 应报 error')
+  // 合法地址不报
+  assert.ok(!msgs(mk('10.0.0.0', 31)).some((m) => m.includes('互联地址格式非法') || m.includes('互联掩码前缀非法')), '合法地址不应报错')
+})
+
+test('REQ-109：role=l3-interconnect 两端地址全空报 warn，不阻断', () => {
+  const p = proj([dev('a', 'k1', 1), dev('b', 'k1', 2)])
+  p.links = [{ id: 'l1', a: { device: 'a', port: 'eth0' }, b: { device: 'b', port: 'eth0' }, media: 'DAC',
+    role: 'l3-interconnect' }]
+  const warns = msgs(p).filter((m) => m.includes('两端互联地址都未填'))
+  assert.ok(warns.length > 0, '三层语义两端地址全空应报 warn')
+  assert.ok(msgs(p).every((m) => !m.includes('error')), 'warn 级别不应阻断，不应有 error')
+})
+
 test('网段 VLAN 4095 报「VLAN 越界」（回归）', () => {
   const p = proj([])
   p.networks = [{ id: 'n1', plane: 'mgmt', cidr: '10.0.0.0/24', vlan: 4095 }]

@@ -13,8 +13,8 @@
 // 代价：派生产物不能直接上机——它把“结构性内容”填满，把“地址类内容”明确留空。
 // 这是刻意的：留空的地址会进 collectMissing 清单被逐个点名，编出来的地址则会静默配错。
 
-import { inCidr, parseIpCidr } from '../ip'
-import type { Device, Project } from '../model'
+import { inCidr, parseIpCidr, sameSubnet } from '../ip'
+import type { Device, Link, LinkRole, Project } from '../model'
 import { effectiveLinks } from '../uplink'
 import { STRUCTURE_LABEL } from '../structure'
 import { STRUCTURE_SLOTS, vlansFor, isSlotValid } from './best-practice'
@@ -26,6 +26,8 @@ import {
   VENDOR_LABEL,
   toVendorId,
   type AswKind,
+  type BgpPeer,
+  type L3Link,
   type NetPlane,
   type NetworkStructure,
   type PortBundle,
@@ -97,6 +99,16 @@ function pairKeyOf(name: string): { prefix: string; index: number } | undefined 
 }
 
 const isServerSide = (d: Device): boolean => d.type === 'server' || d.type === 'storage'
+
+/**
+ * 链路的有效语义（REQ-109）。显式 `link.role` 优先；缺省时按「对端是不是服务器/存储」二分兜底，
+ * 与 REQ-109 之前的行为一致——旧数据（无 role）不丢行为。peer-link 链路在 M-LAG 配对段已按
+ * 「两端互为配对设备」单独识别，这里对 peer 不需再判 peer-link。
+ */
+function effectiveRole(link: Link, peer: Device): LinkRole {
+  if (link.role) return link.role
+  return isServerSide(peer) ? 'server-access' : 'trunk-uplink'
+}
 
 interface SlotResolution {
   plane?: NetPlane
@@ -351,8 +363,10 @@ export function deriveIntents(project: Project, options: DeriveOptions = {}): De
       gaps.push({ hostname: device.name, field: 'mlag.keepAliveIp', reason: '心跳地址复用管理地址，管理地址未填' })
     }
 
-    // ---- 端口：链路是事实，按对端类型决定 access / trunk ----
+    // ---- 端口：链路语义（REQ-109）分流；缺省按对端类型二分兜底，旧数据不丢行为 ----
     const bundles: PortBundle[] = []
+    const l3Links: L3Link[] = []
+    const bgpPeers: BgpPeer[] = []
     let trunkId = 1
     for (const link of effectiveLinks(project)) {
       const local = localEndpoint(link, device.id)
@@ -362,28 +376,95 @@ export function deriveIntents(project: Project, options: DeriveOptions = {}): De
       if (pairOf.get(device.name) === peer.name) continue // 已计入 peer-link
       // peer-link 聚合口占 100，其余从 1 起递增，避开冲突
       if (trunkId === peerLinkTrunkId) trunkId += 1
-      if (isServerSide(peer)) {
-        if (link.vlan === undefined) {
-          gaps.push({
-            hostname: device.name,
-            field: `ports.bundles[${trunkId}].pvid`,
-            reason: `到 ${peer.name} 的链路未标注 access VLAN，无法确定 pvid`,
-          })
+
+      const role = effectiveRole(link, peer)
+      const isAEnd = link.a.device === device.id
+
+      switch (role) {
+        case 'peer-link':
+          // 已由 M-LAG 配对段处理，跳过
+          break
+        case 'l3-interconnect':
+        case 'fw-transit': {
+          // 三层互联 / 防火墙旁挂（旁挂=串接统一当三层口，RJ 2026-11-28 拍板）
+          const localIp = isAEnd ? link.aIp : link.bIp
+          const localPrefix = isAEnd ? link.aPrefix : link.bPrefix
+          const peerIp = isAEnd ? link.bIp : link.aIp
+
+          // 两端地址成对校验：缺任一端进 gaps，不猜、不编
+          if (!localIp || !localPrefix) {
+            gaps.push({
+              hostname: device.name,
+              field: `ports.l3Links[${local.port}]`,
+              reason: `到 ${peer.name} 的三层互联链路（${role}），本端地址或掩码前缀未填（两端各写）`,
+            })
+          } else {
+            l3Links.push({
+              interface: local.port,
+              ip: localIp,
+              prefix: localPrefix,
+              peerHostname: peer.name,
+            })
+          }
+
+          // BGP 邻居地址 = 对端三层口地址
+          if (peerIp) {
+            const peerSwitchRole: SwitchRole | undefined =
+              peer.type === 'switch' && SWITCH_ROLES.includes(peer.role as SwitchRole)
+                ? peer.role as SwitchRole
+                : undefined
+            const peerAs = peerSwitchRole ? defaultBgpAs(peerSwitchRole, undefined) : undefined
+            bgpPeers.push({
+              address: peerIp,
+              name: peer.name,
+              as: peerAs,
+              internal: false,
+            })
+          } else if (localIp) {
+            gaps.push({
+              hostname: device.name,
+              field: `routing.bgp.peers[${peer.name}]`,
+              reason: `到 ${peer.name} 的三层互联链路，对端地址未填，BGP 邻居地址无法确定`,
+            })
+          }
+
+          // 同网段校验：两端 IP 必须在同一子网
+          if (localIp && localPrefix !== undefined && peerIp) {
+            if (!sameSubnet(localIp, peerIp, localPrefix)) {
+              issues.push(issue('warn',
+                `${device.name}：到 ${peer.name} 的三层互联口两端地址不在同一子网（${localIp}/${localPrefix} 与 ${peerIp}），请核对`,
+              ))
+            }
+          }
+          break
         }
-        bundles.push({
-          trunkId: trunkId++,
-          memberPorts: [local.port],
-          mode: 'access',
-          pvid: link.vlan,
-          description: `To-${peer.name}-${local.peerPort}`,
-        })
-      } else {
-        bundles.push({
-          trunkId: trunkId++,
-          memberPorts: [local.port],
-          mode: 'trunk',
-          description: `To-${peer.name}-${local.peerPort}`,
-        })
+        case 'server-access': {
+          if (link.vlan === undefined) {
+            gaps.push({
+              hostname: device.name,
+              field: `ports.bundles[${trunkId}].pvid`,
+              reason: `到 ${peer.name} 的服务器接入链路（role=server-access），未标注 access VLAN，无法确定 pvid`,
+            })
+          }
+          bundles.push({
+            trunkId: trunkId++,
+            memberPorts: [local.port],
+            mode: 'access',
+            pvid: link.vlan,
+            description: `To-${peer.name}-${local.peerPort}`,
+          })
+          break
+        }
+        case 'trunk-uplink':
+        default: {
+          bundles.push({
+            trunkId: trunkId++,
+            memberPorts: [local.port],
+            mode: 'trunk',
+            description: `To-${peer.name}-${local.peerPort}`,
+          })
+          break
+        }
       }
     }
 
@@ -442,7 +523,7 @@ export function deriveIntents(project: Project, options: DeriveOptions = {}): De
       },
       vlans,
       mlag: mlagInput,
-      ports: bundles.length > 0 ? { bundles } : undefined,
+      ports: bundles.length > 0 || l3Links.length > 0 ? { bundles, l3Links } : undefined,
       routing: {
         ospf:
           paired && interlinkIp
@@ -453,7 +534,13 @@ export function deriveIntents(project: Project, options: DeriveOptions = {}): De
                 interlinkPrefix: options.interlinkPrefix ?? 31,
               }
             : { enabled: false },
-        bgp: { enabled: as !== undefined, as },
+        bgp: {
+          // 有 BGP 邻居（三层互联/防火墙旁挂）时即使 AS 基线缺也置 enabled，
+          // 让缺项收集报 routing.bgp.as，而不是整段 BGP 静默消失
+          enabled: as !== undefined || bgpPeers.length > 0,
+          as,
+          ...(bgpPeers.length > 0 ? { peers: bgpPeers } : {}),
+        },
       },
     })
     intents.push(intent)

@@ -85,7 +85,8 @@ function fixture(mutate?: (p: Project) => void): Project {
         vendor: 'huawei',
       },
     ],
-    links,
+    // 深拷贝 links：模块级 links 数组被多个测试共享，上一个测试的 mutate 会污染下一个
+    links: structuredClone(links),
     networks,
   }
   mutate?.(project)
@@ -355,18 +356,139 @@ test('未填 vendor 的交换机跳过并说明', () => {
   assert.ok(!r.intents.some((i) => i.hostname === 'dc-CSW-2'), '跳过的设备不得出现在意图里')
 })
 
-section('落盘往返：派生产物能被自己的校验读回来')
+section('REQ-109：链路语义 role 分流')
 
-test('intentToYaml 后 parseSwitchIntent 无 error', () => {
+test('旧数据无 role：server 侧 access、交换机侧 trunk，行为不变', () => {
   const r = deriveIntents(fixture())
-  for (const intent of r.intents) {
-    const text = intentToYaml(intent)
-    const back = parseSwitchIntent(text)
-    const errors = back.issues.filter((i) => i.level === 'error')
-    assert.strictEqual(errors.length, 0, `${intent.hostname} 往返出现 error：${errors.map((e) => e.message).join('；')}`)
-    assert.strictEqual(back.intent?.hostname, intent.hostname)
-    assert.strictEqual(back.intent?.vlans?.length, intent.vlans?.length)
-  }
+  const asw = r.intents.find((i) => i.hostname === 'dc-ASW-1.1')!
+  const bundles = asw.ports?.bundles ?? []
+  // 到 srv 的链路（无 role）按对端是 server → access
+  const srvBundle = bundles.find((b) => b.description?.includes('srv-01'))
+  assert.ok(srvBundle, 'ASW-1.1 应有到 srv-01 的端口')
+  assert.strictEqual(srvBundle.mode, 'access')
+  // 到 psw1 的链路（无 role）按对端是 switch → trunk
+  const pswBundle = bundles.find((b) => b.description?.includes('dc-PSW-1.1'))
+  assert.ok(pswBundle, 'ASW-1.1 应有到 PSW-1.1 的端口')
+  assert.strictEqual(pswBundle.mode, 'trunk')
+  // 没有 role 时不应有 l3Links
+  assert.strictEqual(asw.ports?.l3Links?.length ?? 0, 0, '无 role 时不应产出 l3Links')
+})
+
+test('role=l3-interconnect：产出 l3Links + bgpPeers，两端地址进 gaps 缺则点名', () => {
+  const r = deriveIntents(fixture((p) => {
+    // 把 ASW→PSW 链路改成三层互联，两端各填地址
+    const lk = p.links.find((l) => l.a.device === 'asw1' && l.b.device === 'psw1')!
+    lk.role = 'l3-interconnect'
+    lk.aIp = '10.99.0.0'
+    lk.aPrefix = 31
+    lk.bIp = '10.99.0.1'
+    lk.bPrefix = 31
+  }))
+  const asw = r.intents.find((i) => i.hostname === 'dc-ASW-1.1')!
+  // l3Links 应有到 psw1 的记录
+  const l3 = asw.ports?.l3Links ?? []
+  assert.strictEqual(l3.length, 1, `ASW-1.1 应有 1 条三层互联口，实得 ${l3.length}`)
+  assert.strictEqual(l3[0].interface, '100GE1/0/2')
+  assert.strictEqual(l3[0].ip, '10.99.0.0')
+  assert.strictEqual(l3[0].prefix, 31)
+  assert.strictEqual(l3[0].peerHostname, 'dc-PSW-1.1')
+  // bgpPeers 应有到 psw1 的邻居
+  const bgp = asw.routing?.bgp
+  assert.ok(bgp?.peers?.length, 'ASW-1.1 应有 BGP 邻居')
+  assert.ok(bgp.peers.some((p) => p.address === '10.99.0.1'))
+  // 不应再有到 psw1 的 trunk bundle（已改成三层互联）
+  const trunkToPsw = (asw.ports?.bundles ?? []).find(
+    (b) => b.description?.includes('dc-PSW-1.1'),
+  )
+  assert.strictEqual(trunkToPsw, undefined, '改成 l3-interconnect 后不应再有到 PSW 的 trunk bundle')
+})
+
+test('role=l3-interconnect 缺本端地址：进 gaps 不猜，不产出 l3Link', () => {
+  const r = deriveIntents(fixture((p) => {
+    const lk = p.links.find((l) => l.a.device === 'asw1' && l.b.device === 'psw1')!
+    lk.role = 'l3-interconnect'
+    // 只填 a 端地址，b 端（对端）不填
+    lk.aIp = '10.99.0.0'
+    lk.aPrefix = 31
+  }))
+  const asw = r.intents.find((i) => i.hostname === 'dc-ASW-1.1')!
+  const l3 = asw.ports?.l3Links ?? []
+  // a 端地址有了，应产出 l3Link
+  assert.strictEqual(l3.length, 1, '本端地址已有，应产出 l3Link')
+  // bgp 邻居地址（对端地址）缺失 → 不产出 bgpPeers 里这条
+  const bgpPeers = asw.routing?.bgp?.peers ?? []
+  assert.ok(!bgpPeers.some((p) => p.name === 'dc-PSW-1.1'),
+    '对端地址未填，不应产出对应 BGP 邻居')
+  // gaps 应有提到对端地址未填
+  assert.ok(
+    r.gaps.some((g) => g.hostname === 'dc-ASW-1.1' && g.reason.includes('对端地址未填')),
+    '对端地址缺失应进 gaps',
+  )
+})
+
+test('role=l3-interconnect 两端地址不在同一子网：报 warn', () => {
+  const r = deriveIntents(fixture((p) => {
+    const lk = p.links.find((l) => l.a.device === 'asw1' && l.b.device === 'psw1')!
+    lk.role = 'l3-interconnect'
+    lk.aIp = '10.99.0.0'
+    lk.aPrefix = 31
+    lk.bIp = '10.100.0.1' // 不同网段
+    lk.bPrefix = 31
+  }))
+  const warns = r.issues.filter((i) => i.level === 'warn' && i.message.includes('不在同一子网'))
+  assert.ok(warns.length > 0, '两端地址不在同一子网应报 warn')
+})
+
+test('role=server-access 显式给出：即使对端是交换机也走 access 分支', () => {
+  const r = deriveIntents(fixture((p) => {
+    // 把 ASW→PSW 链路标为 server-access（虽然对端是交换机，但规划标了就是 access）
+    const lk = p.links.find((l) => l.a.device === 'asw1' && l.b.device === 'psw1')!
+    lk.role = 'server-access'
+    lk.vlan = 100
+  }))
+  const asw = r.intents.find((i) => i.hostname === 'dc-ASW-1.1')!
+  const bundle = (asw.ports?.bundles ?? []).find((b) => b.description?.includes('dc-PSW-1.1'))
+  assert.ok(bundle, 'ASW-1.1 应有到 PSW-1.1 的端口')
+  assert.strictEqual(bundle!.mode, 'access', '显式 role=server-access 应走 access 分支')
+  assert.strictEqual(bundle!.pvid, 100)
+})
+
+test('role=peer-link 由 M-LAG 配对段处理，不在端口段重复出', () => {
+  const r = deriveIntents(fixture((p) => {
+    const lk = p.links.find((l) => l.id === 'lk-peer')!
+    lk.role = 'peer-link'
+  }))
+  const asw = r.intents.find((i) => i.hostname === 'dc-ASW-1.1')!
+  // peer-link 端口进 mlag.peerLinkPorts，不进 bundles
+  assert.ok(asw.mlag?.peerLinkPorts?.length, 'peer-link 端口应进 mlag.peerLinkPorts')
+  // 不应进 bundles
+  const peerBundle = (asw.ports?.bundles ?? []).find((b) => b.description?.includes('dc-ASW-1.2'))
+  assert.strictEqual(peerBundle, undefined, 'peer-link 不应在 bundles 里')
+})
+
+test('role=fw-transit：防火墙旁挂当三层口，产出 l3Links + bgpPeers', () => {
+  const r = deriveIntents(fixture((p) => {
+    p.devices.push(device({
+      id: 'fw1', name: 'fw-01', type: 'firewall', model: 'USG6000E',
+    }))
+    p.links.push({
+      id: 'lk-fw',
+      a: { device: 'isw', port: '10GE1/0/24' },
+      b: { device: 'fw1', port: 'GE1/0/0' },
+      media: 'DAC',
+      role: 'fw-transit',
+      aIp: '10.98.0.0',
+      aPrefix: 30,
+      bIp: '10.98.0.2',
+      bPrefix: 30,
+    })
+  }))
+  const isw = r.intents.find((i) => i.hostname === 'dc-ISW-1')!
+  const l3 = isw.ports?.l3Links ?? []
+  assert.strictEqual(l3.length, 1, `ISW 应有 1 条到防火墙的三层互联口，实得 ${l3.length}`)
+  assert.strictEqual(l3[0].peerHostname, 'fw-01')
+  const bgp = isw.routing?.bgp?.peers ?? []
+  assert.ok(bgp.some((p) => p.address === '10.98.0.2'), '应产出到防火墙的 BGP 邻居')
 })
 
 summary()

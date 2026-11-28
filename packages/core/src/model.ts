@@ -197,6 +197,29 @@ export interface Endpoint {
   port: string // 端口名，如 GE1/0/1
 }
 
+/**
+ * 链路语义（REQ-109，2026-11-28 RJ 拍板）。生成交换机配置要知道「这条链路是什么关系」，
+ * 否则派生只能按「对端是不是服务器」二分：交换机之间、连防火墙、连路由器全被当成二层 trunk，
+ * `ports.l3Links` 与 `routing.bgp.peers` 一个都推不出，整份配置这两段永远是骨架。
+ *
+ * 为什么放 `Link` 而不放设备意图：语义是「这条链路是什么关系」，属链路属性；且派生已经在遍历
+ * `effectiveLinks`，加 role 是最小侵入，不必改设备模型。
+ *
+ * RJ 拍板（2026-11-28）：保留 `fw-transit` 单列；旁挂与串接**统一按三层口处理**、HA 双机热备本轮不做；
+ * 交换机间链路只做单链路（交叉上联靠两条独立链路表达，聚合后续让一条链路挂多端口）。
+ */
+export type LinkRole = 'server-access' | 'trunk-uplink' | 'l3-interconnect' | 'fw-transit' | 'peer-link'
+
+export const LINK_ROLE_LABEL: Record<LinkRole, string> = {
+  'server-access': '服务器接入',
+  'trunk-uplink': '二层上联',
+  'l3-interconnect': '三层互联',
+  'fw-transit': '防火墙旁挂',
+  'peer-link': 'M-LAG 横连',
+}
+
+export const LINK_ROLES: LinkRole[] = ['server-access', 'trunk-uplink', 'l3-interconnect', 'fw-transit', 'peer-link']
+
 export interface Link {
   id: string
   a: Endpoint
@@ -212,6 +235,21 @@ export interface Link {
   lengthM?: number
   vlan?: number // access VLAN（服务器侧链路）；只喂配置生成，不进交付接线表
   desc?: string
+  /**
+   * 链路语义（REQ-109）。缺省时派生按「对端是不是服务器/存储」二分兜底
+   * （是→server-access，否→trunk-uplink），旧数据无 role 也不丢行为。
+   * 显式给了 role 就以 role 为准，不再靠对端类型猜。
+   */
+  role?: LinkRole
+  /**
+   * 三层互联地址（REQ-109）。role 为 `l3-interconnect` / `fw-transit` 时两端各写。
+   * 为什么两端都录而不自动分配：守既有「地址一律不编」的决定，编出来的互联地址会
+   * 静默配错；缺任一端进 gaps 点名，不猜。对端设备名自动进 `L3Link.peerHostname`。
+   */
+  aIp?: string // a 端本端地址（不带掩码）
+  aPrefix?: number // a 端掩码前缀，参考规划多为 /30 或 /31
+  bIp?: string // b 端本端地址（不带掩码）
+  bPrefix?: number // b 端掩码前缀
 }
 
 export interface Project {

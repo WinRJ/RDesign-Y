@@ -14,7 +14,7 @@
 // 所以 2026-11-25 起改判 error（RJ 裁定，见设计文档 §9 U 位口径）。
 
 import { dump as yamlDump, load as yamlLoad } from 'js-yaml'
-import { SCHEMA_VERSION, type Project } from './model'
+import { SCHEMA_VERSION, LINK_ROLES, type Project } from './model'
 import {
   MAX_CABLE_LENGTH_M,
   MAX_RACK_UNITS,
@@ -362,6 +362,34 @@ export function validateProject(p: Project): ValidationIssue[] {
     // access VLAN 只喂配置生成，此前没校验过范围：一个 99999 会静默写进 pvid 命令。
     if (lk.vlan !== undefined && !isValidVlanId(lk.vlan)) {
       issues.push({ level: 'error', message: `链路 ${lk.id} 的 access VLAN 越界：${String(lk.vlan)}（须为 ${MIN_VLAN_ID}-${MAX_VLAN_ID} 的整数）` })
+    }
+    // 链路语义（REQ-109）：role 写错名字会静默退回「按对端类型二分」，等于白填还让人以为配上了
+    if (lk.role !== undefined && !LINK_ROLES.includes(lk.role)) {
+      issues.push({
+        level: 'error',
+        message: `链路 ${lk.id} 的 role 非法：「${String(lk.role)}」（可用：${LINK_ROLES.join(' / ')}）`,
+      })
+    }
+    // 三层互联地址（REQ-109）：两端各写。缺任一端不阻断（派生会进 gaps 点名），
+    // 但填了就要合法——非法 IP/前缀会让生成的配置刷进设备直接报错。
+    for (const [side, ip, prefix] of [['a 端', lk.aIp, lk.aPrefix], ['b 端', lk.bIp, lk.bPrefix]] as const) {
+      if (ip !== undefined && parseIpv4(ip) === undefined) {
+        issues.push({ level: 'error', message: `链路 ${lk.id} 的${side}互联地址格式非法：${ip}` })
+      }
+      if (prefix !== undefined && (!Number.isInteger(prefix) || prefix < 0 || prefix > 32)) {
+        issues.push({ level: 'error', message: `链路 ${lk.id} 的${side}互联掩码前缀非法：${prefix}（须为 0-32 的整数）` })
+      }
+    }
+    // 标了三层语义（l3-interconnect / fw-transit）却两端地址全空：提醒一句，
+    // 这种链路派生时只能进 gaps 点名，提前 warn 让人先补，不等到派生报告才发现
+    if (
+      (lk.role === 'l3-interconnect' || lk.role === 'fw-transit') &&
+      lk.aIp === undefined && lk.bIp === undefined
+    ) {
+      issues.push({
+        level: 'warn',
+        message: `链路 ${lk.id} 标了 ${lk.role} 但两端互联地址都未填，派生时该三层口会进缺口清单（地址不自动分配）`,
+      })
     }
     // 介质与线缆：接线表要按线缆类型统计辅材，认不出的介质只能报缺。
     // 这里提前警告，比等生成完 LLD 再从缺口清单里反查快得多。
