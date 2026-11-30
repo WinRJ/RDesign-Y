@@ -24,7 +24,11 @@
     --border: 214 100% 90%; /* #D6E4FF */
     --input: 214 100% 90%;
     --ring: 217 100% 55%;
-    --radius: 0.5rem;
+    /* 圆角基准 12px（原 8px）。推导：md=10px / sm=8px / lg=12px / xl=16px。
+       原基准 8px 时主力圆角落在 4–6px，卡片、按钮、输入框全是「方」的观感；
+       上调后仍小于 16px，不至于把 32px 高的控件压成胶囊。改这一个值
+       全站 100+ 处 rounded-* 同步变圆，不需要逐个改 JSX。 */
+    --radius: 0.75rem;
     --sidebar-background: 0 0% 100%;
     --sidebar-foreground: 222 47% 11%;
     --sidebar-primary: 217 100% 55%;
@@ -43,21 +47,33 @@
   html {
     color-scheme: light;
   }
+  /* 字体栈按「本机已装优先」排，不引网络字体——这套系统要在内网/离线环境跑，
+     Google Fonts 拉不到时会有一秒白屏回退。原先只写了 Inter / JetBrains Mono，
+     两者都没 @font-face，等于声明了不存在的字体，实际全落到 Consolas，
+     中英混排字重跳变。这里把常见的现代系统字体排进栈，命中哪个用哪个。 */
   body {
     @apply bg-background text-foreground;
-    font-family: 'Inter', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', system-ui, -apple-system, sans-serif;
+    font-family:
+      'Inter', system-ui, -apple-system, 'Segoe UI', 'PingFang SC',
+      'HarmonyOS Sans SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
   }
+  /* 等宽字体承担了全站主要的技术文本（237 处 font-mono），栈末显式接中文字体：
+     否则中文由浏览器自行 fallback，可能落到衬线宋体，与旁边英文的等宽字形打架。 */
   code, pre, .font-mono {
-    font-family: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-family:
+      'JetBrains Mono', ui-monospace, 'Cascadia Code', 'Cascadia Mono',
+      'SF Mono', Menlo, Consolas, 'PingFang SC', 'Microsoft YaHei', monospace;
   }
 }
 
 @layer components {
-  /* 科技蓝面板：白底 + 淡蓝边框 + 微蓝阴影 */
+  /* 科技蓝面板：白底 + 淡蓝边框 + 双层柔影。
+     原来只有一层 0 1px 3px 的硬影，边界感靠「描边」撑，卡片不像卡片而像投在白底上的框。
+     双层 = 一层贴边定轮廓（1px 极淡）+ 一层扩散给纵深（12px 更淡）。 */
   .bg-panel {
     background-color: #FFFFFF;
     border: 1px solid hsl(var(--border));
-    box-shadow: 0 1px 3px 0 rgb(22 119 255 / 0.06);
+    box-shadow: 0 1px 2px 0 rgb(16 24 40 / 0.04), 0 4px 12px -2px rgb(16 24 40 / 0.06);
   }
 
   /* ———————————————— 表单容器的三级视觉语言 ————————————————
@@ -85,8 +101,17 @@
     /* 左色条：透明占位，由下面的类型修饰类着色。宽度写死 2px 而不是 1px，
        是因为 1px 在浅色底上分辨不出颜色，等于没画 */
     border-left: 2px solid transparent;
-    border-radius: 0.375rem;
-    box-shadow: 0 1px 3px rgb(22 119 255 / 0.08);
+    /* 跟随 --radius 推导（10px）。原来写死 0.375rem(6px)，调 --radius 时卡片不跟着变，
+       于是卡片比按钮更方，同一屏出现两种圆角语言 */
+    border-radius: calc(var(--radius) - 2px);
+    box-shadow: 0 1px 2px 0 rgb(16 24 40 / 0.04), 0 4px 12px -2px rgb(16 24 40 / 0.06);
+    transition: box-shadow 160ms ease, border-color 160ms ease;
+  }
+  /* 正在编辑的那张卡微微浮起：右栏一多（40 台设备）光标在哪一张全靠 1px 边框分辨，
+     输入时容易看错行。用 focus-within 而不是 hover——鼠标划过提亮会让密集表单一直闪。 */
+  .form-card:focus-within {
+    border-color: rgb(22 119 255 / 0.45);
+    box-shadow: 0 1px 2px 0 rgb(16 24 40 / 0.05), 0 6px 16px -3px rgb(22 119 255 / 0.12);
   }
   /* 结构（Region / 机房 / 机柜）：主色，最靠「骨架」的一类 */
   .form-card--struct { border-left-color: rgb(22 119 255 / 0.7); }
@@ -144,7 +169,9 @@
 }
 
 @layer utilities {
-  /* 细滚动条 */
+  /* 细滚动条：8px 轨道 + 6px 内芯。
+     透明边框 + padding-box 裁切让可见拇指比轨道窄 2px，两侧留出呼吸，
+     否则拇指贴满轨道、上下又顶到端头，看起来像一根蓝棒子而不是滑块。 */
   ::-webkit-scrollbar {
     width: 8px;
     height: 8px;
@@ -153,11 +180,14 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: rgb(22 119 255 / 0.20);
-    border-radius: 4px;
+    background-color: rgb(22 119 255 / 0.18);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+    transition: background-color 150ms ease;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: rgb(22 119 255 / 0.35);
+    background-color: rgb(22 119 255 / 0.34);
   }
 }
 

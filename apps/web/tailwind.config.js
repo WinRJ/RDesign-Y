@@ -55,9 +55,17 @@ module.exports = {
         md: "calc(var(--radius) - 2px)",
         sm: "calc(var(--radius) - 4px)",
         xs: "calc(var(--radius) - 6px)",
+        // 裸 rounded 若不覆盖就是固定的 0.25rem(4px)，不跟随 --radius——
+        // 全站 32 处 rounded 会一直是 4px，与调过的 md/lg 形成断层。
+        DEFAULT: "calc(var(--radius) - 4px)",
       },
+      // 双层柔影：一层贴边定轮廓（1px 极淡），一层扩散给纵深（12px 更淡）。
+      // 单层阴影要么太硬（像描边）、要么一整片发灰；两层叠起来才有「浮起」的感觉。
       boxShadow: {
         xs: "0 1px 2px 0 rgb(0 0 0 / 0.05)",
+        card: "0 1px 2px 0 rgb(16 24 40 / 0.04), 0 4px 12px -2px rgb(16 24 40 / 0.06)",
+        "card-hover": "0 2px 4px 0 rgb(16 24 40 / 0.06), 0 10px 24px -4px rgb(16 24 40 / 0.10)",
+        float: "0 8px 32px -8px rgb(16 24 40 / 0.16), 0 2px 8px 0 rgb(16 24 40 / 0.06)",
       },
       keyframes: {
         "accordion-down": {

@@ -52,6 +52,13 @@ function Divider() {
   return <span aria-hidden className="mx-1.5 h-5 w-px shrink-0 bg-white/25" />
 }
 
+/** 概览页：项目的「首页」。
+ *
+ * 布局取舍：原来统计卡写死 max-w-lg(512px) 并左对齐，中栏在 1440 屏上有 1000px 宽，
+ * 于是卡片只占左半、右侧整片空白，视觉重心偏到左上角，看着像没写完。
+ * 现在改为 ① 容器居中限宽（max-w-5xl），② 统计卡宽屏一行 6 个、窄屏 3 个，
+ * ③ 下方用三张并列引导卡替代原来那一大段 12px 说明文字——
+ * 新用户第一眼要知道「下一步点哪」，一段密排小字没人读。 */
 function ProjectOverview({ project }: { project: Project }) {
   const stats = [
     { label: 'Region', value: project.regions.length },
@@ -61,23 +68,47 @@ function ProjectOverview({ project }: { project: Project }) {
     { label: '链路', value: project.links.length },
     { label: '网段', value: project.networks?.length ?? 0 },
   ]
+  const steps = [
+    {
+      title: '定机房与机柜',
+      body: '在「上架图」里按 Region → AZ → 机房 → 机柜 建好骨架，再往机柜里落设备。',
+    },
+    {
+      title: '录设备台账',
+      body: '在右侧「表单」补 SN、CPU/内存/磁盘、BMC 与多平面地址，或下载模板批量导入。',
+    },
+    {
+      title: '连线与出图',
+      body: '在「连线表」加链路，切到「配置脚本」与「导出 LLD」即可生成交付物。',
+    },
+  ]
   return (
-    <div className="p-6">
-      <h2 className="font-mono text-lg font-semibold text-slate-900">{project.name}</h2>
-      <p className="text-muted-foreground mt-1 font-mono text-xs">项目概览</p>
-      <div className="mt-6 grid max-w-lg grid-cols-3 gap-4">
+    <div className="mx-auto max-w-5xl p-8">
+      <p className="text-muted-foreground font-mono text-xs">项目概览</p>
+      <h2 className="mt-1 font-mono text-xl font-semibold text-slate-900">{project.name}</h2>
+
+      <div className="mt-7 grid grid-cols-3 gap-3 lg:grid-cols-6 lg:gap-4">
         {stats.map((s) => (
-          <div key={s.label} className="bg-panel rounded-lg p-4 text-center">
-            <div className="font-mono text-2xl font-bold text-primary">{s.value}</div>
+          <div key={s.label} className="bg-panel rounded-lg px-3 py-4 text-center">
+            <div className="font-mono text-2xl font-semibold text-primary">{s.value}</div>
             <div className="text-muted-foreground mt-1 font-mono text-xs">{s.label}</div>
           </div>
         ))}
       </div>
-      <p className="text-muted-foreground mt-6 max-w-lg font-mono text-xs leading-relaxed">
-        在右侧「表单」中录入项目名称与网段规划，或在「上架图」里按 Region → AZ → 机房 → 机柜
-        先定机房再往机房里加机柜，并补设备台账（SN、CPU/内存/磁盘、BMC、多平面地址）；
-        「连线表」添加链路，即可在中间区域查看实时规划效果。也可以切换到 YAML 直接编辑完整配置。
-      </p>
+
+      <div className="mt-9 grid gap-4 md:grid-cols-3">
+        {steps.map((s, i) => (
+          <div key={s.title} className="bg-panel rounded-lg p-4">
+            <div className="flex items-center gap-2">
+              <span className="bg-secondary text-primary flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-semibold">
+                {i + 1}
+              </span>
+              <span className="font-mono text-xs font-semibold text-slate-800">{s.title}</span>
+            </div>
+            <p className="text-muted-foreground mt-2 font-mono text-xs leading-relaxed">{s.body}</p>
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
